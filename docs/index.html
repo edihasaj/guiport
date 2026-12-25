@@ -37,7 +37,7 @@
 <link rel="preconnect" href="https://fonts.bunny.net">
 <link href="https://fonts.bunny.net/css?family=jetbrains-mono:400,500,700,800&family=fraunces:400,700,900" rel="stylesheet">
 <!-- Website analytics only: self-hosted Umami. Pageviews with the query string and URL
-     fragment stripped, no custom events. This website config does not change CLI/MCP telemetry.
+     fragment stripped, plus Compass CONVERSION_EVENTS on primary CTAs only. This website config does not change CLI/MCP telemetry.
      Disclosure: privacy.html -->
 <script async defer src="https://insights.applifyer.com/insights.js"
   data-website-id="9ee0c7ad-a914-47f7-b442-d1bafbe05b5f"
@@ -53,13 +53,13 @@
     <img src="assets/logo.svg" alt="guiport" height="28">
   </a>
   <nav>
-    <a href="#install">install</a>
-    <a href="#quickstart">quick start</a>
+    <a href="#install" data-umami-event="download_click" data-umami-event-location="nav">install</a>
+    <a href="#quickstart" data-umami-event="docs_click" data-umami-event-location="nav">quick start</a>
     <a href="#cli">cli</a>
     <a href="#yaml">yaml</a>
     <a href="#mcp">mcp</a>
     <a href="#platforms">platforms</a>
-    <a href="https://github.com/edihasaj/guiport" target="_blank" rel="noreferrer">github ↗</a>
+    <a href="https://github.com/edihasaj/guiport" target="_blank" rel="noreferrer" data-umami-event="cta_click" data-umami-event-location="nav">github ↗</a>
   </nav>
 </header>
 
@@ -80,8 +80,8 @@ guiport run     <span class="str">smoke.yaml</span>
 guiport serve   --mcp   <span class="comment"># expose to Claude / Codex / opencode</span></pre>
 
   <div class="cta">
-    <a class="btn primary" href="#install">[ install ]</a>
-    <a class="btn ghost" href="https://github.com/edihasaj/guiport" target="_blank" rel="noreferrer">[ source ↗ ]</a>
+    <a class="btn primary" href="#install" data-umami-event="download_click" data-umami-event-location="hero">[ install ]</a>
+    <a class="btn ghost" href="https://github.com/edihasaj/guiport" target="_blank" rel="noreferrer" data-umami-event="cta_click" data-umami-event-location="hero">[ source ↗ ]</a>
   </div>
 
   <p class="badges">
@@ -147,7 +147,7 @@ guiport doctor         # all green when ready</pre>
       <pre><span class="comment"># grab the latest standalone binary from Releases</span>
 <span class="comment"># Windows: guiport-&lt;ver&gt;-windows-x64.zip  (runtime DLLs bundled)</span>
 <span class="comment"># Linux:   guiport-&lt;ver&gt;-linux-x86_64.tar.gz (static stdlib, glibc 2.35+)</span></pre>
-      <a class="btn ghost small" href="https://github.com/edihasaj/guiport/releases/latest" target="_blank" rel="noreferrer">[ releases ↗ ]</a>
+      <a class="btn ghost small" href="https://github.com/edihasaj/guiport/releases/latest" target="_blank" rel="noreferrer" data-umami-event="download_click" data-umami-event-location="install">[ releases ↗ ]</a>
     </details>
     <details>
       <summary>From source</summary>
@@ -323,7 +323,7 @@ steps:
           <li>Record once, replay deterministically</li>
           <li>Visual fallback for canvas / Electron apps</li>
         </ul>
-        <a class="btn primary small" href="#install">[ install ]</a>
+        <a class="btn primary small" href="#install" data-umami-event="download_click" data-umami-event-location="project_card">[ install ]</a>
       </div>
     </div>
 
@@ -340,7 +340,7 @@ steps:
           <li>App / window enumeration</li>
           <li><span class="plat-wip">a11y-tree selectors — in progress</span></li>
         </ul>
-        <a class="btn ghost small" href="https://github.com/edihasaj/guiport/releases/latest" target="_blank" rel="noreferrer">[ download ↗ ]</a>
+        <a class="btn ghost small" href="https://github.com/edihasaj/guiport/releases/latest" target="_blank" rel="noreferrer" data-umami-event="download_click" data-umami-event-location="project_card">[ download ↗ ]</a>
       </div>
     </div>
 
@@ -357,7 +357,7 @@ steps:
           <li>App / window enumeration (xdotool / wmctrl)</li>
           <li><span class="plat-wip">AT-SPI selectors — in progress</span></li>
         </ul>
-        <a class="btn ghost small" href="https://github.com/edihasaj/guiport/releases/latest" target="_blank" rel="noreferrer">[ download ↗ ]</a>
+        <a class="btn ghost small" href="https://github.com/edihasaj/guiport/releases/latest" target="_blank" rel="noreferrer" data-umami-event="download_click" data-umami-event-location="project_card">[ download ↗ ]</a>
       </div>
     </div>
   </div>

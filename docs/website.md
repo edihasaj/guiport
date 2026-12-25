@@ -43,8 +43,10 @@ Both `docs/index.html` and `docs/privacy.html` load the same snippet:
   data-exclude-hash="true"></script>
 ```
 
-Only pageviews are collected; the site deliberately configures **no custom
-events** (no `data-umami-event-*` attributes), so click tracking never fires.
+Pageviews are collected, plus Compass `CONVERSION_EVENTS` on primary CTAs
+only via `data-umami-event` + `data-umami-event-location` (install / releases
+→ `download_click`; quick start → `docs_click`; GitHub/source → `cta_click`),
+with no event data. Decorative and Ask-AI links carry no event.
 `data-domains` keeps the counts to the two real hostnames,
 `data-do-not-track` respects a browser Do Not Track signal, and
 The fleet tracker keeps only the five standard UTM attribution fields when
