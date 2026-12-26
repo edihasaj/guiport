@@ -33,6 +33,7 @@ public enum Doctor {
             checkOS(platform: a.platformName),
             checkAccessibility(adapter: a),
             checkScreenRecording(adapter: a),
+            checkSession(adapter: a),
         ]
         return DoctorReport(
             ok: checks.allSatisfy(\.ok),
@@ -82,6 +83,12 @@ public enum Doctor {
             message: "Screen Recording permission required",
             hint: "System Settings was opened — toggle guiport ON, then re-run."
         )
+    }
+
+    private static func checkSession(adapter: DesktopAdapter) -> DoctorReport.Check {
+        let state = adapter.sessionState()
+        return .init(name: "session", ok: state != .locked, detail: state.rawValue,
+                     hint: state == .locked ? "Unlock the session, then re-run. If a guard is active, run `guiport guard stop`." : nil)
     }
 
     private static func checkOS(platform: String) -> DoctorReport.Check {

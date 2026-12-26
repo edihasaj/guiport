@@ -4,6 +4,17 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- **Guarded session (macOS).** `guiport guard start|stop|status` runs the Aqua
+  daemon with an opaque shield on every display, a HID-level event tap that
+  swallows foreign input, and a real, verified lock on touch, max time, tap
+  failure, uncovered displays, daemon signals, or daemon death (watchdog).
+  `guiport doctor` now reports a `session` check, and `--app pid:<n>` resolves
+  an app by process id. When several processes match a name equally well, the
+  one with a matching `--window`, then one with any window, is preferred.
+- Screen commands fail fast with `screen_locked` when the session is locked
+  (previously `find-text` misreported this as a Screen Recording problem).
+
 ### Fixed
 - Windows streams use the native process-termination API for the emergency stop,
   avoiding an ArgumentParser method-name collision during Windows builds.

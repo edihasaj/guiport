@@ -49,7 +49,9 @@ public enum SessionBridge {
     /// access (a Terminal in the Aqua session), post directly.
     static func shouldForward() -> Bool {
         if isDaemon { return false }
-        if hasGraphicAccess { return false }
+        // While guarded, only the daemon's own events pass the guard's tap, so
+        // a CLI inside the GUI session must go through it as well.
+        if hasGraphicAccess { return guardStatus()?["guarded"] as? Bool == true }
         return FileManager.default.fileExists(atPath: socketPath)
     }
 
@@ -73,6 +75,7 @@ public enum SessionBridge {
     }
 
     /// Path of the running guiport binary, so a spawned daemon is the same build.
+    public static func currentBinaryPathForSpawn() -> String { currentBinaryPath() }
     private static func currentBinaryPath() -> String {
         if let p = Bundle.main.executableURL?.resolvingSymlinksInPath().path { return p }
         return URL(fileURLWithPath: CommandLine.arguments.first ?? "guiport")
@@ -198,6 +201,59 @@ public enum SessionBridge {
         }
     }
 
+    /// Like `send`, but returns the daemon's reply dictionary and preserves
+    /// its error `code` (used by `guard start/stop/status`).
+    public static func sendReturning(_ payload: [String: Any]) throws -> [String: Any] {
+        // Reuse the same socket dance as send(), surfacing the reply.
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw GuiportError(code: "bridge_socket", message: "could not open agent socket") }
+        defer { close(fd) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(socketPath.utf8)
+        withUnsafeMutablePointer(to: &addr.sun_path) { raw in
+            raw.withMemoryRebound(to: CChar.self, capacity: 104) { dst in
+                for (i, b) in pathBytes.prefix(103).enumerated() { dst[i] = CChar(bitPattern: b) }
+                dst[min(pathBytes.count, 103)] = 0
+            }
+        }
+        let connected = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                connect(fd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else {
+            throw GuiportError(code: "guard_daemon_unreachable",
+                               message: "Aqua input agent not reachable", hint: unreachableHint())
+        }
+        var data = try JSONSerialization.data(withJSONObject: payload)
+        data.append(0x0A)
+        try data.withUnsafeBytes { buf in
+            var off = 0
+            while off < data.count {
+                let n = write(fd, buf.baseAddress!.advanced(by: off), data.count - off)
+                if n <= 0 { throw GuiportError(code: "bridge_write", message: "agent socket write failed") }
+                off += n
+            }
+        }
+        var reply = [UInt8](repeating: 0, count: 8192)
+        let n = read(fd, &reply, reply.count)
+        guard n > 0, let obj = try? JSONSerialization.jsonObject(with: Data(reply[0..<n])) as? [String: Any] else {
+            throw GuiportError(code: "bridge_no_reply", message: "agent gave no reply")
+        }
+        if let ok = obj["ok"] as? Bool, !ok {
+            throw GuiportError(code: (obj["code"] as? String) ?? "bridge_op_failed",
+                               message: (obj["error"] as? String) ?? "agent op failed")
+        }
+        return obj
+    }
+
+    /// Guard status when a daemon answers; nil when it does not (status
+    /// must still print, just report guarded=false).
+    public static func guardStatus() -> [String: Any]? {
+        try? sendReturning(["op": "guard_status"])
+    }
+
     // MARK: - Server (Aqua daemon)
 
     /// Run the input daemon: bind the socket, accept one op per connection, and
@@ -290,8 +346,40 @@ public enum SessionBridge {
         acceptThread.stackSize = 1 << 20
         acceptThread.start()
 
+        // Fail closed on termination signals: lock first when guarded, then exit.
+        // The sources live on a global queue because this process never drains
+        // the main dispatch queue (see MainThreadDispatch).
+        signalSources = [SIGTERM, SIGINT].map { sig in
+            signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .global(qos: .userInitiated))
+            source.setEventHandler { MainThreadDispatch.async { GuardController.shared.shutdown() } }
+            source.resume()
+            return source
+        }
+
         OverlayHost.runMain(autospawn: autospawn)  // blocks forever, running the AppKit event loop
     }
+
+    private static nonisolated(unsafe) var signalSources: [DispatchSourceSignal] = []
+
+    /// Run `work` on the main run loop and block until it returns. The
+    /// daemon's AppKit loop pumps CFRunLoop, not DispatchQueue.main, so
+    /// schedule on the CFRunLoop directly (same approach as MainThreadDispatch).
+    private static func onMain<T>(_ work: @escaping @MainActor () -> T) -> T {
+        if Thread.isMainThread { return MainActor.assumeIsolated(work) }
+        let box = ResultBox<T>()
+        let sem = DispatchSemaphore(value: 0)
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            box.value = MainActor.assumeIsolated(work)
+            sem.signal()
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        sem.wait()
+        guard let v = box.value else { fatalError("main dispatch produced no value") }
+        return v
+    }
+
+    private final class ResultBox<T>: @unchecked Sendable { var value: T? }
 
     private static func handleClient(_ client: Int32) {
         // A stalled or malformed local client must not monopolize the daemon
@@ -319,9 +407,22 @@ public enum SessionBridge {
             guard let op = try JSONSerialization.jsonObject(with: line) as? [String: Any] else {
                 throw GuiportError(code: "daemon_parse", message: "bad request")
             }
+            let operation = (op["op"] as? String) ?? "activity"
+            if operation.hasPrefix("guard_") {
+                reply = Self.onMain { GuardController.shared.handleOp(op) }
+                // reply already carries ok/code/error; skip overlay/input below.
+                if var out = try? JSONSerialization.data(withJSONObject: reply) {
+                    out.append(0x0A)
+                    out.withUnsafeBytes { _ = write(client, $0.baseAddress, out.count) }
+                }
+                return
+            }
+            // Input into a locked session would be lost, so fail fast. Overlay
+            // pings are harmless and must not look like a dead daemon.
+            if operation != "activity" { try LockedGate.ensureUnlocked() }
             // Drive the on-screen overlay from every request (forwarded input and
             // bare activity pings alike) so the glow tracks what guiport is doing.
-            let operation = (op["op"] as? String) ?? "activity"
+            // Suppressed while guarded: the shield replaces the amber overlay.
             let kind = (op["kind"] as? String) ?? operation
             let point: CGPoint? = {
                 if let x = op["x"] as? Double, let y = op["y"] as? Double { return CGPoint(x: x, y: y) }

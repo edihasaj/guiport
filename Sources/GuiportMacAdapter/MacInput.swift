@@ -8,6 +8,7 @@ enum Input {
     // MARK: - Click
 
     static func click(_ node: AXNode, app: AppTarget, button: String, count: Int, useAXPress: Bool) throws -> InputResult {
+        try LockedGate.ensureUnlocked()
         try Doctor.ensureAccessibilityOrThrow()
         try Cancellation.throwIfCancelled()
 
@@ -63,6 +64,7 @@ enum Input {
     // MARK: - Click at raw coordinates
 
     static func clickAt(x: Double, y: Double, button: String = "left", count: Int = 1) throws -> InputResult {
+        try LockedGate.ensureUnlocked()
         try Doctor.ensureAccessibilityOrThrow()
         try Cancellation.throwIfCancelled()
         let detail = try emitMouse(at: CGPoint(x: x, y: y), button: button, count: count, activatePid: nil)
@@ -75,6 +77,7 @@ enum Input {
     private static let defaultKeystrokeDelayMs = 6
 
     static func type(_ text: String, perCharDelayMs: Int, method: TypeMethod = .auto) throws -> InputResult {
+        try LockedGate.ensureUnlocked()
         try Doctor.ensureAccessibilityOrThrow()
         try Cancellation.throwIfCancelled()
         SessionBridge.pingActivity(kind: "type", point: nil)
@@ -215,6 +218,7 @@ enum Input {
     // MARK: - Hotkey
 
     static func hotkey(_ combo: String) throws -> InputResult {
+        try LockedGate.ensureUnlocked()
         try Doctor.ensureAccessibilityOrThrow()
         try Cancellation.throwIfCancelled()
         SessionBridge.pingActivity(kind: "hotkey", point: nil)
@@ -255,6 +259,7 @@ enum Input {
         let up = CGEvent(keyboardEventSource: source, virtualKey: kc, keyDown: false)
         down?.flags = flags
         up?.flags = flags
+        GuardEventTag.tag(down); GuardEventTag.tag(up)
         down?.post(tap: .cghidEventTap)
         up?.post(tap: .cghidEventTap)
         return InputResult(action: "hotkey", ok: true, detail: combo, target: nil)
@@ -343,13 +348,15 @@ enum Input {
             throw GuiportError(code: "event_source", message: "could not create CGEventSource")
         }
         // Move the cursor first so hover state and hit-testing resolve at point.
-        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: mb)?
-            .post(tap: .cghidEventTap)
+        let moved = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: mb)
+        GuardEventTag.tag(moved)
+        moved?.post(tap: .cghidEventTap)
         for i in 1...max(1, clickCount) {
             let d = CGEvent(mouseEventSource: source, mouseType: down, mouseCursorPosition: point, mouseButton: mb)
             let u = CGEvent(mouseEventSource: source, mouseType: up, mouseCursorPosition: point, mouseButton: mb)
             d?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
             u?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
+            GuardEventTag.tag(d); GuardEventTag.tag(u)
             d?.post(tap: .cghidEventTap)
             u?.post(tap: .cghidEventTap)
         }
@@ -367,6 +374,7 @@ enum Input {
             down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: ptr.baseAddress)
             up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: ptr.baseAddress)
         }
+        GuardEventTag.tag(down); GuardEventTag.tag(up)
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
     }

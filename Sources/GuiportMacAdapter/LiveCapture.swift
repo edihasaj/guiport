@@ -28,6 +28,7 @@ public enum LiveCapture {
     ) async throws {
         let (target, fps, withOverlays, output, framesDir) =
             (request.target, request.fps, request.withOverlays, request.output, request.framesDir)
+        try LockedGate.ensureUnlocked()
         try Doctor.ensureScreenRecordingOrThrow()
         let (filter, sourceRect, sourcePixels, scope) = try await contentFilter(target: target, withOverlays: withOverlays)
         let dimensions = try StreamGeometry.dimensions(width: sourcePixels.width, height: sourcePixels.height)
@@ -91,7 +92,7 @@ public enum LiveCapture {
                 throw GuiportError(code: "capture_failed", message: "no shareable display",
                                    hint: "Grant Screen Recording permission and retry.")
             }
-            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let filter = SCContentFilter(display: display, excludingWindows: GuardShieldRegistry.excludedWindows(from: content))
             let scale = CGFloat(filter.pointPixelScale)
             return (filter, nil, CGSize(width: filter.contentRect.width * scale,
                                        height: filter.contentRect.height * scale), "screen")
@@ -114,7 +115,7 @@ public enum LiveCapture {
         }
         let region = window.frame.intersection(display.frame)
             .offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let filter = SCContentFilter(display: display, excludingWindows: GuardShieldRegistry.excludedWindows(from: content))
         let scale = CGFloat(filter.pointPixelScale)
         return (filter, region, CGSize(width: region.width * scale, height: region.height * scale), "region")
     }

@@ -23,6 +23,30 @@ guiport requires Accessibility and Screen Recording permissions to function. Wit
 
 That power is the point — but it means **only run guiport binaries you trust**. Treat YAML test files like shell scripts: anyone who can write them can drive your machine.
 
+## Guarded sessions
+
+`guiport guard` (macOS) shields every display, swallows non-guiport input
+via a HID-level CGEventTap, and performs a real lock
+(`SACLockScreenImmediate`, verified via `CGSSessionScreenIsLocked`) on foreign
+input, max time, tap failure, uncovered displays, daemon signals, or daemon
+death (watchdog on a pipe).
+
+Limits, stated plainly:
+
+- The event tag (`GuardEventTag`) is a **routing hint, not a security
+  boundary** against malicious code already running as the user — that code
+  can read the constant and tag its own events. The guard protects against
+  a person at the keyboard/screen, not against a compromised user account.
+- Under Secure Event Input (e.g. password fields), macOS may withhold
+  keyboard events from CGEventTaps entirely, so a touch in that state may
+  not be seen by the tap. The shield, watchdog, and max-time lock still
+  apply; keyboard detection during Secure Event Input is not guaranteed.
+- The guard needs Accessibility (for the event tap) and the Aqua daemon.
+  It is not a substitute for FileVault, a login password, or locking the
+  machine yourself: the session and its keychain stay unlocked underneath.
+- Any process of the same user can run `guiport guard stop --keep-unlocked`.
+- macOS 13 captures cannot leave the shield out, so they show the cover.
+
 ## Hardening tips
 
 - Run replay tests against scratch user accounts or VMs when possible.

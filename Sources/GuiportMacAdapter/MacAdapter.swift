@@ -27,6 +27,13 @@ public struct MacAdapter: DesktopAdapter {
         ScreenCapture.enrol()
     }
 
+    public func sessionState() -> SessionState {
+        if GuardSession.isLocked() { return .locked }
+        // Only the daemon owns guard state; ask it when a socket exists.
+        if SessionBridge.isDaemonRunning(), let reply = SessionBridge.guardStatus(), (reply["guarded"] as? Bool) == true { return .guarded }
+        return .unlocked
+    }
+
     public func openSystemSettings(for permission: PermissionKind) {
         let url: String?
         switch permission {
@@ -57,7 +64,8 @@ public struct MacAdapter: DesktopAdapter {
     // MARK: - Activation / focus
 
     public func activate(target: AppTarget) throws -> ActivationResult {
-        try Activation.activate(target: target)
+        try LockedGate.ensureUnlocked()
+        return try Activation.activate(target: target)
     }
 
     public func frontmostApp() -> AppInfo? { Activation.frontmostApp() }
@@ -65,42 +73,51 @@ public struct MacAdapter: DesktopAdapter {
     // MARK: - AX inspection
 
     public func observe(target: AppTarget) throws -> AXSummary {
-        try AXBridge.observe(target: target)
+        try LockedGate.ensureUnlocked()
+        return try AXBridge.observe(target: target)
     }
 
     public func tree(target: AppTarget, maxDepth: Int, includeHidden: Bool, scope: TreeScope) throws -> AXNode {
-        try AXBridge.tree(target: target, maxDepth: maxDepth, includeHidden: includeHidden, scope: scope)
+        try LockedGate.ensureUnlocked()
+        return try AXBridge.tree(target: target, maxDepth: maxDepth, includeHidden: includeHidden, scope: scope)
     }
 
     public func firstMatch(target: AppTarget, selector: GuiportCore.Selector, maxDepth: Int, scope: TreeScope) throws -> AXNode? {
-        try AXBridge.findFirst(target: target, selector: selector, maxDepth: maxDepth, scope: scope)
+        try LockedGate.ensureUnlocked()
+        return try AXBridge.findFirst(target: target, selector: selector, maxDepth: maxDepth, scope: scope)
     }
 
     // MARK: - Input
 
     public func click(node: AXNode, app: AppTarget, button: String, count: Int, useAXPress: Bool) throws -> InputResult {
-        try Input.click(node, app: app, button: button, count: count, useAXPress: useAXPress)
+        try LockedGate.ensureUnlocked()
+        return try Input.click(node, app: app, button: button, count: count, useAXPress: useAXPress)
     }
 
     public func clickAt(x: Double, y: Double, button: String, count: Int) throws -> InputResult {
-        try Input.clickAt(x: x, y: y, button: button, count: count)
+        try LockedGate.ensureUnlocked()
+        return try Input.clickAt(x: x, y: y, button: button, count: count)
     }
 
     public func type(text: String, perCharDelayMs: Int, method: TypeMethod) throws -> InputResult {
-        try Input.type(text, perCharDelayMs: perCharDelayMs, method: method)
+        try LockedGate.ensureUnlocked()
+        return try Input.type(text, perCharDelayMs: perCharDelayMs, method: method)
     }
 
     public func hotkey(combo: String) throws -> InputResult {
-        try Input.hotkey(combo)
+        try LockedGate.ensureUnlocked()
+        return try Input.hotkey(combo)
     }
 
     // MARK: - Capture / OCR
 
     public func captureScreenshot(target: AppTarget?, to path: String) throws -> ScreenshotResult {
-        try Screenshot.capture(target: target, to: path)
+        try LockedGate.ensureUnlocked()
+        return try Screenshot.capture(target: target, to: path)
     }
 
     public func captureScreenshot(target: AppTarget?, to path: String, includeOverlays: Bool) throws -> ScreenshotResult {
+        try LockedGate.ensureUnlocked()
         guard includeOverlays, let target else { return try Screenshot.capture(target: target, to: path) }
         return try Screenshot.captureRegion(of: target, to: path)
     }
@@ -110,6 +127,7 @@ public struct MacAdapter: DesktopAdapter {
         shouldStop: @escaping @Sendable (Int) -> Bool,
         onFrame: @escaping (StreamFrame, Int) -> Void
     ) async throws -> Bool {
+        try LockedGate.ensureUnlocked()
         guard #available(macOS 14.0, *) else { return false }
         try await LiveCapture.run(request, shouldStop: shouldStop, onFrame: onFrame)
         return true
@@ -118,7 +136,8 @@ public struct MacAdapter: DesktopAdapter {
     public func defaultScreenshotPath() -> String { Screenshot.defaultPath() }
 
     public func findText(in target: AppTarget?, query: String, exact: Bool, limit: Int) throws -> [OCRMatch] {
-        try OCR.findText(in: target, query: query, exact: exact, limit: limit)
+        try LockedGate.ensureUnlocked()
+        return try OCR.findText(in: target, query: query, exact: exact, limit: limit)
     }
 
     // MARK: - Recorder

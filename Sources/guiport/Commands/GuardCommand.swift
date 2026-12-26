@@ -1,0 +1,110 @@
+import ArgumentParser
+import Foundation
+import GuiportCore
+
+#if canImport(GuiportMacAdapter)
+import GuiportMacAdapter
+#endif
+
+/// `guiport guard start|stop|status` — run the Aqua daemon with every
+/// display shielded, foreign input swallowed, and a real lock on touch.
+enum GuardEmit {
+    static func print(_ obj: [String: Any], pretty: Bool) {
+        guard let d = try? JSONSerialization.data(withJSONObject: obj, options: pretty ? [.prettyPrinted, .sortedKeys] : [.sortedKeys, .withoutEscapingSlashes]),
+              let s = String(data: d, encoding: .utf8) else { return }
+        Swift.print(s)
+    }
+}
+
+struct GuardCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "guard",
+        abstract: "Guarded session: shield displays, swallow foreign input, lock on touch.",
+        subcommands: [Start.self, Stop.self, Status.self]
+    )
+
+    struct Start: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Start a guarded session.")
+        @Option(name: .long, help: "Maximum guard duration in minutes (1...480, default 60).")
+        var maxMinutes: Int = GuardConfig.defaultMaxMinutes
+        @OptionGroup var output: OutputOption
+
+        mutating func validate() throws {
+            if !(1...GuardConfig.maxMaxMinutes).contains(maxMinutes) {
+                throw ValidationError("--max-minutes must be between 1 and \(GuardConfig.maxMaxMinutes)")
+            }
+        }
+
+        func run() async throws {
+            #if canImport(GuiportMacAdapter)
+            if GuardSession.isLocked() { throw GuiportError.screenLocked() }
+            guard SessionBridge.isDaemonRunning() else { throw GuiportError.guardDaemonUnreachable() }
+            guard Adapter.current.isAccessibilityTrusted() else {
+                throw GuiportError(code: "ax_not_trusted",
+                                   message: "Accessibility permission required for the guard event tap",
+                                   hint: "Grant Accessibility to guiport, then retry `guiport guard start`.")
+            }
+            let reply = try SessionBridge.sendReturning(["op": "guard_start", "maxMinutes": maxMinutes])
+            GuardEmit.print(reply, pretty: output.pretty)
+            #else
+            throw GuiportError(code: "unsupported", message: "guard is macOS-only")
+            #endif
+        }
+    }
+
+    struct Stop: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Stop the guard (locks unless --keep-unlocked).")
+        @Flag(name: .long, help: "Tear down the guard without locking the session.")
+        var keepUnlocked: Bool = false
+        @OptionGroup var output: OutputOption
+
+        func run() async throws {
+            #if canImport(GuiportMacAdapter)
+            guard SessionBridge.isDaemonRunning() else { throw GuiportError.guardDaemonUnreachable() }
+            let reply = try SessionBridge.sendReturning(["op": "guard_stop", "keepUnlocked": keepUnlocked])
+            GuardEmit.print(reply, pretty: output.pretty)
+            #else
+            throw GuiportError(code: "unsupported", message: "guard is macOS-only")
+            #endif
+        }
+    }
+
+    struct Status: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Report guard state.")
+        @OptionGroup var output: OutputOption
+
+        func run() async throws {
+            #if canImport(GuiportMacAdapter)
+            if let reply = SessionBridge.guardStatus() {
+                GuardEmit.print(reply, pretty: output.pretty)
+            } else {
+                GuardEmit.print(["ok": true, "guarded": false, "state": "idle",
+                      "locked": GuardSession.isLocked(), "daemon_running": false], pretty: output.pretty)
+            }
+            #else
+            GuardEmit.print(["ok": true, "guarded": false, "state": "idle", "daemon_running": false], pretty: output.pretty)
+            #endif
+        }
+    }
+}
+
+/// Hidden watchdog: reads the daemon's pipe. EOF without a STOP line means
+/// the daemon died, so lock the screen (blocking, retrying).
+struct GuardWatchdogCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "guard-watchdog", abstract: "Watchdog for the guard daemon.",
+        shouldDisplay: false)
+    func run() async throws {
+        #if canImport(GuiportMacAdapter)
+        // launchd kills the daemon's whole process group when the daemon dies,
+        // so leave that group, and ignore the signals sent to stop the daemon.
+        if setsid() == -1 { _ = setpgid(0, 0) }
+        for sig in [SIGTERM, SIGINT, SIGHUP] { signal(sig, SIG_IGN) }
+        // Blocks until the daemon closes the pipe (EOF).
+        let data = FileHandle.standardInput.readDataToEndOfFile()
+        let clean = String(data: data, encoding: .utf8)?
+            .split(separator: "\n").contains(where: { $0.trimmingCharacters(in: .whitespaces) == "STOP" }) ?? false
+        if !clean { GuardLocker.lockBlocking() }
+        #endif
+    }
+}
