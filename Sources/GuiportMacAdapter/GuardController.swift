@@ -7,7 +7,7 @@ import GuiportCore
 import IOKit.pwr_mgt
 
 /// Daemon-side guard: feeds events to the pure `GuardMachine` and performs the
-/// effects it returns (shield, HID event tap, power assertion, watchdog, lock).
+/// effects it returns (shield, event taps, power assertion, watchdog, lock).
 ///
 /// Everything runs on the main thread. Use run-loop timers and
 /// `MainThreadDispatch` here, never `DispatchQueue.main`: this process does not
@@ -18,8 +18,7 @@ final class GuardController {
 
     private var machine = GuardMachine()
     private let shield = GuardShield()
-    private var tap: CFMachPort?
-    private var tapSource: CFRunLoopSource?
+    private var taps: [(port: CFMachPort, source: CFRunLoopSource)] = []
     private var lastTapReenableAt: TimeInterval?
     private var powerAssertion: IOPMAssertionID?
     private var activity: NSObjectProtocol?
@@ -27,7 +26,7 @@ final class GuardController {
     private var watchdogInput: FileHandle?
     private var deadlineTimer: Timer?
     private var keyTimer: Timer?
-    private var keyDetector: UnseenKeyDetector?
+    private var keyDetectors: [CGEventSourceStateID: UnseenKeyDetector] = [:]
     private var lockTimer: Timer?
     private var lockAttempt = 0
     private var exitWhenReleased = false
@@ -177,48 +176,57 @@ final class GuardController {
         .otherMouseDown, .otherMouseUp, .otherMouseDragged,
     ]
 
+    /// Two taps: local devices enter at the HID level, but Screen Sharing posts
+    /// its input at the session level, which a HID tap never sees.
     private func startTap() -> Bool {
         stopTap()
         let mask = Self.watchedEvents.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
-        guard let tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                          eventsOfInterest: mask, callback: guardTapCallback, userInfo: nil),
-              let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return false }
-        self.tap = tap
-        tapSource = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
+        for location in [CGEventTapLocation.cghidEventTap, .cgSessionEventTap] {
+            guard let tap = CGEvent.tapCreate(tap: location, place: .headInsertEventTap, options: .defaultTap,
+                                              eventsOfInterest: mask, callback: guardTapCallback, userInfo: nil),
+                  let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return false }
+            taps.append((tap, source))
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+        }
         deadlineTimer = every(1, repeats: true) { $0.tick() }
-        keyDetector = nil
+        keyDetectors = [:]
         keyTimer = every(0.1, repeats: true) { $0.checkForUnseenKeys() }
-        return CGEvent.tapIsEnabled(tap: tap)
+        return tapsEnabled
     }
+
+    private var tapsEnabled: Bool { !taps.isEmpty && taps.allSatisfy { CGEvent.tapIsEnabled(tap: $0.port) } }
 
     /// Every second: prove to the watchdog that this thread is alive, notice a
     /// lock made by other means, check the tap and the time limit.
     private func tick() {
         sendToWatchdog(WatchdogProtocol.heartbeat)
         if GuardSession.isLocked() { send(.sessionLocked); return }
-        if let tap, !CGEvent.tapIsEnabled(tap: tap) { recoverTap() }
+        if !tapsEnabled { recoverTap() }
         send(.tick(now: Self.now()))
     }
 
     private func checkForUnseenKeys() {
         guard machine.state == .guarded else { return }
-        let system = CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown)
-        let posted = GuardEventTag.keyDownCount, now = Self.now()
-        guard keyDetector != nil else {
-            keyDetector = UnseenKeyDetector(system: system, posted: posted, now: now)
-            return
+        var unseen = false
+        for level in [CGEventSourceStateID.hidSystemState, .combinedSessionState] {
+            let system = CGEventSource.counterForEventType(level, eventType: .keyDown)
+            let posted = GuardEventTag.keyDownCount, now = Self.now()
+            if keyDetectors[level]?.check(system: system, posted: posted, now: now) == true { unseen = true }
+            if keyDetectors[level] == nil { keyDetectors[level] = UnseenKeyDetector(system: system, posted: posted, now: now) }
         }
-        guard keyDetector?.check(system: system, posted: posted, now: now) == true else { return }
+        guard unseen else { return }
         FileHandle.standardError.write(Data("[guiport] guard: key press hidden by secure input\n".utf8))
         send(.foreignInput)
     }
 
     private func stopTap() {
-        if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
-        if let tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
-        tap = nil; tapSource = nil
+        for (port, source) in taps {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            CGEvent.tapEnable(tap: port, enable: false)
+            CFMachPortInvalidate(port)
+        }
+        taps = []
         deadlineTimer?.invalidate(); deadlineTimer = nil
         keyTimer?.invalidate(); keyTimer = nil
     }
@@ -226,12 +234,12 @@ final class GuardController {
     /// Turn the tap back on once. Failing, or a second loss within 5 seconds,
     /// means input can no longer be refused reliably.
     private func recoverTap() {
-        guard let tap else { return }
+        guard !taps.isEmpty else { return }
         let now = Self.now()
         let repeated = lastTapReenableAt.map { now - $0 < 5 } ?? false
         lastTapReenableAt = now
-        CGEvent.tapEnable(tap: tap, enable: true)
-        send(.tapDisabled(reEnabled: !repeated && CGEvent.tapIsEnabled(tap: tap)))
+        for (port, _) in taps { CGEvent.tapEnable(tap: port, enable: true) }
+        send(.tapDisabled(reEnabled: !repeated && tapsEnabled))
     }
 
     /// Returns whether the event may continue to apps.

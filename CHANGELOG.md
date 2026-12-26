@@ -6,8 +6,8 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
 
 ### Added
 - **Guarded session (macOS).** `guiport guard start|stop|status` runs the Aqua
-  daemon with an opaque shield on every display, a HID-level event tap that
-  swallows foreign input, and a real, verified lock on touch, max time, tap
+  daemon with an opaque shield on every display, event taps that
+  swallow foreign input, and a real, verified lock on touch, max time, tap
   failure, uncovered displays, daemon signals, or daemon death (watchdog).
   `guiport doctor` now reports a `session` check, and `--app pid:<n>` resolves
   an app by process id. When several processes match a name equally well, the

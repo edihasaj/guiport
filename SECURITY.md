@@ -26,7 +26,8 @@ That power is the point — but it means **only run guiport binaries you trust**
 ## Guarded sessions
 
 `guiport guard` (macOS) shields every display, swallows non-guiport input
-via a HID-level CGEventTap, and performs a real lock
+via event taps at the HID level (local devices) and the session level
+(Screen Sharing), and performs a real lock
 (`SACLockScreenImmediate`, verified via `CGSSessionScreenIsLocked`) on foreign
 input, max time, tap failure, uncovered displays, daemon signals, or when the
 daemon dies or stops responding for 5 seconds (watchdog process).
