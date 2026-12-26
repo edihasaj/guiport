@@ -26,9 +26,6 @@ public enum GuardShieldRegistry {
 
 /// One opaque window per display at CGShieldingWindowLevel, on all Spaces,
 /// ignoring mouse events so tagged synthetic clicks still reach apps.
-/// Keyboard under Secure Event Input (password fields): a CGEventTap may not
-/// see those keystrokes at all, so the tap cannot swallow/lock on them —
-/// the shield, watchdog and max-time paths still fail closed. See SECURITY.md.
 @MainActor
 final class GuardShield {
     private(set) var windows: [NSWindow] = []

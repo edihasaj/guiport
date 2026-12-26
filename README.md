@@ -361,9 +361,9 @@ deliver clicks at all. GUI-session use needs neither it nor any install.)
 `guiport guard` lets an agent keep driving apps on an unattended Mac without
 leaving it open to people nearby: every display is covered by an opaque shield,
 local input is refused, and the first touch of a real keyboard or mouse locks
-the session for real. Pointer nudges from keep-awake helpers are refused without locking. The
-session itself stays unlocked underneath, including
-its keychain, so this is weaker than a locked Mac.
+the session for real. Pointer nudges from keep-awake helpers are refused without
+locking. The session itself stays unlocked underneath, including its keychain,
+so this is weaker than a locked Mac.
 
 ```sh
 guiport guard start --max-minutes 60   # default 60, cap 480

@@ -90,6 +90,21 @@ final class GuardTests: XCTestCase {
         XCTAssertEqual(classifyGuardEvent(.init(tagged: false, sourcePID: 99, isPointerMove: false), ownPID: 42), .swallowAndLock(reason: "untagged_input"))
     }
 
+    func testKeysThatMacOSCountedButGuiportDidNotPostAreFound() {
+        var keys = UnseenKeyDetector(system: .max, posted: 7, now: 0)
+        XCTAssertFalse(keys.check(system: .max, posted: 7, now: 0.1))
+        XCTAssertFalse(keys.check(system: .max, posted: 9, now: 0.2), "posted, not counted by macOS yet")
+        XCTAssertFalse(keys.check(system: 1, posted: 9, now: 0.3), "both counted, across a wraparound")
+        XCTAssertTrue(keys.check(system: 2, posted: 9, now: 0.4), "one more than posted")
+    }
+
+    func testALostPressDoesNotHideAPersonForLong() {
+        var keys = UnseenKeyDetector(system: 0, posted: 0, now: 0)
+        XCTAssertFalse(keys.check(system: 0, posted: 3, now: 0.1))
+        XCTAssertFalse(keys.check(system: 0, posted: 3, now: 1.2))
+        XCTAssertTrue(keys.check(system: 1, posted: 3, now: 1.3))
+    }
+
     func testALockMadeByOtherMeansEndsTheGuard() {
         var m = GuardMachine(); start(&m)
         XCTAssertEqual(m.handle(.sessionLocked, now: 1), released)

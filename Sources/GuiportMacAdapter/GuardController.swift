@@ -26,6 +26,8 @@ final class GuardController {
     private var watchdog: Process?
     private var watchdogInput: FileHandle?
     private var deadlineTimer: Timer?
+    private var keyTimer: Timer?
+    private var keyDetector: UnseenKeyDetector?
     private var lockTimer: Timer?
     private var lockAttempt = 0
     private var exitWhenReleased = false
@@ -186,6 +188,8 @@ final class GuardController {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
         deadlineTimer = every(1, repeats: true) { $0.tick() }
+        keyDetector = nil
+        keyTimer = every(0.1, repeats: true) { $0.checkForUnseenKeys() }
         return CGEvent.tapIsEnabled(tap: tap)
     }
 
@@ -198,11 +202,25 @@ final class GuardController {
         send(.tick(now: Self.now()))
     }
 
+    private func checkForUnseenKeys() {
+        guard machine.state == .guarded else { return }
+        let system = CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown)
+        let posted = GuardEventTag.keyDownCount, now = Self.now()
+        guard keyDetector != nil else {
+            keyDetector = UnseenKeyDetector(system: system, posted: posted, now: now)
+            return
+        }
+        guard keyDetector?.check(system: system, posted: posted, now: now) == true else { return }
+        FileHandle.standardError.write(Data("[guiport] guard: key press hidden by secure input\n".utf8))
+        send(.foreignInput)
+    }
+
     private func stopTap() {
         if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
         if let tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
         tap = nil; tapSource = nil
         deadlineTimer?.invalidate(); deadlineTimer = nil
+        keyTimer?.invalidate(); keyTimer = nil
     }
 
     /// Turn the tap back on once. Failing, or a second loss within 5 seconds,
@@ -224,7 +242,9 @@ final class GuardController {
                                               isPointerMove: type == .mouseMoved)
         switch classifyGuardEvent(descriptor, ownPID: getpid()) {
         case .passThrough: return true
-        case .swallow: return false
+        case .swallow:
+            if type == .keyDown { GuardEventTag.countKeyDown() }
+            return false
         case .swallowAndLock: break
         }
         // Lock from the run loop: this callback must return quickly or macOS

@@ -43,7 +43,7 @@ enum Activation {
     }
 
     static func frontmostApp() -> AppInfo? {
-        guard let a = NSWorkspace.shared.frontmostApplication else { return nil }
+        guard let a = frontmostRunningApp() else { return nil }
         let pid = a.processIdentifier
         return AppInfo(
             name: a.localizedName ?? a.bundleIdentifier ?? "pid:\(pid)",
@@ -55,6 +55,26 @@ enum Activation {
     }
 
     private static func isFrontmost(pid: Int32) -> Bool {
-        NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        saysItIsFrontmost(pid) ?? (NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)
+    }
+
+    /// NSWorkspace caches the frontmost app and refreshes it only from the main
+    /// run loop, which a command does not run. After an app switch it keeps
+    /// naming the old app, so ask the apps themselves.
+    private static func frontmostRunningApp() -> NSRunningApplication? {
+        let cached = NSWorkspace.shared.frontmostApplication
+        if let cached, saysItIsFrontmost(cached.processIdentifier) != false { return cached }
+        return NSWorkspace.shared.runningApplications.first {
+            $0.activationPolicy == .regular && saysItIsFrontmost($0.processIdentifier) == true
+        } ?? cached
+    }
+
+    /// `nil` when the app does not answer or Accessibility is not granted.
+    private static func saysItIsFrontmost(_ pid: Int32) -> Bool? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFrontmostAttribute as CFString, &value) == .success else { return nil }
+        return value as? Bool
     }
 }

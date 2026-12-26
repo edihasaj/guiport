@@ -349,6 +349,7 @@ enum Input {
         }
         // Move the cursor first so hover state and hit-testing resolve at point.
         let moved = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: mb)
+        moved?.flags = [] // see postUnicode
         GuardEventTag.tag(moved)
         moved?.post(tap: .cghidEventTap)
         for i in 1...max(1, clickCount) {
@@ -356,6 +357,7 @@ enum Input {
             let u = CGEvent(mouseEventSource: source, mouseType: up, mouseCursorPosition: point, mouseButton: mb)
             d?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
             u?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
+            d?.flags = []; u?.flags = []
             GuardEventTag.tag(d); GuardEventTag.tag(u)
             d?.post(tap: .cghidEventTap)
             u?.post(tap: .cghidEventTap)
@@ -374,6 +376,9 @@ enum Input {
             down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: ptr.baseAddress)
             up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: ptr.baseAddress)
         }
+        // New events inherit the modifiers macOS believes are held. A Command
+        // key left down by Screen Sharing would turn text into shortcuts.
+        down.flags = []; up.flags = []
         GuardEventTag.tag(down); GuardEventTag.tag(up)
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)

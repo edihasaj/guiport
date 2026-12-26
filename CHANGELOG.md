@@ -16,6 +16,11 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
   (previously `find-text` misreported this as a Screen Recording problem).
 
 ### Fixed
+- Typed text and clicks no longer pick up a modifier key that macOS believes is
+  held, for example a Command key left down by Screen Sharing. Text was silently
+  lost as shortcuts.
+- `activate` and `type --into` on macOS see the app come to the front. They read
+  a cached value, reported `activate_failed` and did not type.
 - Windows streams use the native process-termination API for the emergency stop,
   avoiding an ArgumentParser method-name collision during Windows builds.
 - The input LaunchAgent identifies its associated guiport bundle in Login Items,

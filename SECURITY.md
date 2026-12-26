@@ -38,10 +38,11 @@ Limits, stated plainly:
   can read the constant and tag its own events. The guard protects against
   a person at the keyboard/screen, not against a compromised user account.
 - Under Secure Event Input (a focused password field, or Terminal with Secure
-  Keyboard Entry) macOS may hide key presses from event taps. Such keys are
-  then neither refused nor noticed: **they reach the focused app** and do not
-  lock the Mac. Mouse input still does. `guiport guard status` reports
-  `secure_input`. Do not leave a password field focused while guarded.
+  Keyboard Entry) macOS may hide key presses from event taps. The guard then
+  compares macOS's own count of key presses with the ones guiport posted, ten
+  times a second, and locks when somebody else typed. The first keys can still
+  **reach the focused app** before the lock. `guiport guard status` reports
+  `secure_input`.
 - Media, brightness and other system keys are not refused.
 - Clicks, keys and scrolling count as a touch from any source, including
   remote-control tools. A bare pointer move locks only when it comes from

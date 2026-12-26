@@ -27,9 +27,16 @@ enum LockedGate {
 /// constant is public and such code can tag its own events. See SECURITY.md.
 public enum GuardEventTag {
     public static let userData: Int64 = 0x4755_4950_4F52_5401 // "GUIPORT\x01"
+    /// Call directly before posting: key presses are counted here, so the guard
+    /// can tell guiport's own from a person's (see `UnseenKeyDetector`).
     public static func tag(_ event: CGEvent?) {
         event?.setIntegerValueField(.eventSourceUserData, value: Self.userData)
+        if event?.type == .keyDown { countKeyDown() }
     }
+    private static let countLock = NSLock()
+    nonisolated(unsafe) private static var count: UInt32 = 0
+    static func countKeyDown() { countLock.withLock { count &+= 1 } }
+    static var keyDownCount: UInt32 { countLock.withLock { count } }
     public static func isTagged(_ event: CGEvent) -> Bool {
         event.getIntegerValueField(.eventSourceUserData) == Self.userData
     }

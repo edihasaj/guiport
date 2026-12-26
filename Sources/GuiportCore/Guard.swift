@@ -156,6 +156,34 @@ public func classifyGuardEvent(_ event: GuardEventDescriptor, ownPID: Int32) -> 
     return .passThrough
 }
 
+// MARK: - Unseen key presses
+
+/// While a password field has focus, macOS hides key presses from event taps
+/// but still counts them. More presses than guiport posted means a person is
+/// typing. Pass counters read in this order: macOS first, guiport second.
+/// Both only grow and may wrap around.
+public struct UnseenKeyDetector: Sendable {
+    /// Quiet time after which posted keys must have been counted by macOS.
+    /// Starting over then keeps a lost press from hiding a person's.
+    public static let settle: TimeInterval = 1
+    private var systemBase: UInt32
+    private var postedBase: UInt32
+    private var lastPosted: UInt32
+    private var lastPostedAt: TimeInterval
+
+    public init(system: UInt32, posted: UInt32, now: TimeInterval) {
+        systemBase = system; postedBase = posted; lastPosted = posted; lastPostedAt = now
+    }
+
+    /// True when a key was pressed that guiport did not post.
+    public mutating func check(system: UInt32, posted: UInt32, now: TimeInterval) -> Bool {
+        if system &- systemBase > posted &- postedBase { return true }
+        if posted != lastPosted { lastPosted = posted; lastPostedAt = now }
+        if now - lastPostedAt >= Self.settle { systemBase = system; postedBase = posted }
+        return false
+    }
+}
+
 // MARK: - Watchdog decision
 
 /// What the watchdog does after waiting for the daemon. The daemon writes a
