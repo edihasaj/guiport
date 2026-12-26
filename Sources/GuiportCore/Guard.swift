@@ -40,10 +40,9 @@ public struct GuardConfig: Equatable, Sendable {
 public enum GuardState: String, Sendable, Equatable { case idle, guarded, locking }
 
 public enum GuardEffect: Equatable, Sendable {
-    case showShield, hideShield, startTap, stopTap
-    case acquirePowerAssertion, releasePowerAssertion
+    case hideShield, stopTap, releasePowerAssertion
     case lockNow(reason: String)
-    case spawnWatchdog, stopWatchdogClean
+    case stopWatchdogClean
     case reject(code: String, message: String)
 }
 
@@ -56,7 +55,7 @@ public enum GuardEvent: Equatable, Sendable {
     case daemonSignal
     case stop(keepUnlocked: Bool)
     case watchdogDied
-    case lockVerified
+    case sessionLocked
 }
 
 /// Pure fail-closed state machine for `guiport guard`. The daemon owns the
@@ -79,7 +78,7 @@ public struct GuardMachine: Equatable, Sendable {
             state = .guarded
             startedAt = now
             deadline = now + TimeInterval(cfg.maxMinutes * 60)
-            return [.showShield, .startTap, .acquirePowerAssertion, .spawnWatchdog]
+            return []
         case .tick:
             guard state == .guarded, let d = deadline, now >= d else { return [] }
             return lock("max_time")
@@ -95,9 +94,10 @@ public struct GuardMachine: Equatable, Sendable {
             // Also accepted while locking: if macOS refuses to lock, this is
             // the only way to give the display and keyboard back.
             return keepUnlocked ? release() : lock("stop_requested")
-        case .lockVerified:
-            guard state == .locking else { return [] }
-            return release()
+        case .sessionLocked:
+            // Also when macOS was locked by other means (power button, sleep):
+            // the cover must not stay on top of the login screen.
+            return state == .idle ? [] : release()
         }
     }
 
@@ -122,6 +122,8 @@ public struct GuardMachine: Equatable, Sendable {
 
 public enum GuardEventDecision: Equatable, Sendable {
     case passThrough
+    /// Refused without locking: another guiport process, not a person.
+    case swallow
     case swallowAndLock(reason: String)
 }
 
@@ -135,27 +137,40 @@ public struct GuardEventDescriptor: Equatable, Sendable {
     }
 }
 
-/// An event passes only when guiport tagged it. When the OS reports a source
-/// pid, it must also be this (daemon) process. This is deliberately *not* a
-/// security boundary against malicious code already running as the user:
-/// such code can read this constant and tag its own events. See SECURITY.md.
+/// Only the daemon's own tagged events pass. A tagged event from another pid
+/// is a guiport CLI that began posting directly just before the guard started;
+/// it is refused, but nobody touched the Mac, so it does not lock.
+/// This is deliberately *not* a security boundary against malicious code
+/// already running as the user. See SECURITY.md.
 public func classifyGuardEvent(_ event: GuardEventDescriptor, ownPID: Int32) -> GuardEventDecision {
     guard event.tagged else { return .swallowAndLock(reason: "untagged_input") }
-    if let pid = event.sourcePID, pid != ownPID {
-        return .swallowAndLock(reason: "foreign_pid")
-    }
+    if let pid = event.sourcePID, pid != ownPID { return .swallow }
     return .passThrough
 }
 
 // MARK: - Watchdog decision
 
-public enum WatchdogAction: Equatable, Sendable { case exitClean, lockNow }
+/// What the watchdog does after waiting for the daemon. The daemon writes a
+/// heartbeat byte every second and `STOP` before it ends the guard. A closed
+/// pipe means it died; silence means its main thread hangs, and then nothing
+/// refuses input any more. Both lock.
+public enum WatchdogAction: Equatable, Sendable { case keepWatching, exitClean, lockNow }
 
-/// The watchdog holds the write end of a pipe from the daemon. EOF with a
-/// clean-stop line means the daemon stopped on purpose; EOF without it
-/// means the daemon died.
-public func watchdogAction(onEOF cleanStopLineReceived: Bool) -> WatchdogAction {
-    cleanStopLineReceived ? .exitClean : .lockNow
+public struct WatchdogProtocol: Sendable {
+    public static let stopMessage = "STOP\n"
+    public static let heartbeat = "."
+    /// Seconds without a heartbeat before the watchdog locks.
+    public static let patience: TimeInterval = 5
+    private var tail = ""
+    public init() {}
+
+    /// `nil` data: nothing arrived in time. Empty data: the pipe closed.
+    public mutating func received(_ data: Data?) -> WatchdogAction {
+        guard let data else { return .lockNow }
+        tail = String((tail + String(decoding: data, as: UTF8.self)).suffix(16))
+        if tail.contains(Self.stopMessage) { return .exitClean }
+        return data.isEmpty ? .lockNow : .keepWatching
+    }
 }
 
 // MARK: - App resolution (pid: + window preference)

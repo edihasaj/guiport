@@ -35,7 +35,7 @@ public enum GuardLocker {
     /// Dependencies are injectable so tests never lock a real screen.
     @discardableResult
     public static func lockBlocking(
-        maxAttempts: Int = 40,
+        maxAttempts: Int = 200,
         request: (Int) -> Void = { GuardLocker.requestLock(attempt: $0) },
         isLocked: () -> Bool = { GuardSession.isLocked() },
         sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
@@ -43,7 +43,8 @@ public enum GuardLocker {
         for attempt in 0..<maxAttempts {
             if isLocked() { return true }
             request(attempt)
-            sleep(0.3)
+            // About 5 minutes in total: fast at first, then patient.
+            sleep(attempt < 40 ? 0.3 : 2)
         }
         return isLocked()
     }

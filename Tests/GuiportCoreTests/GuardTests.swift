@@ -3,8 +3,7 @@ import XCTest
 
 final class GuardTests: XCTestCase {
     private func start(_ m: inout GuardMachine, at: TimeInterval = 0) {
-        XCTAssertEqual(m.handle(.start(try! GuardConfig(maxMinutes: 60)), now: at),
-                       [.showShield, .startTap, .acquirePowerAssertion, .spawnWatchdog])
+        XCTAssertEqual(m.handle(.start(try! GuardConfig(maxMinutes: 60)), now: at), [])
         XCTAssertEqual(m.state, .guarded)
     }
 
@@ -22,7 +21,7 @@ final class GuardTests: XCTestCase {
             XCTAssertEqual(m.handle(event, now: 1), [.lockNow(reason: reason)])
             XCTAssertEqual(m.state, .locking)
             XCTAssertEqual(m.handle(.foreignInput, now: 1), [], "one lock request is enough")
-            XCTAssertEqual(m.handle(.lockVerified, now: 2), released)
+            XCTAssertEqual(m.handle(.sessionLocked, now: 2), released)
             XCTAssertEqual(m.state, .idle)
         }
     }
@@ -30,7 +29,7 @@ final class GuardTests: XCTestCase {
     func testAGuardCanStartAgainAfterALock() {
         var m = GuardMachine(); start(&m)
         _ = m.handle(.foreignInput, now: 1)
-        _ = m.handle(.lockVerified, now: 2)
+        _ = m.handle(.sessionLocked, now: 2)
         start(&m, at: 10)
         XCTAssertEqual(m.deadline, 3610)
     }
@@ -79,14 +78,26 @@ final class GuardTests: XCTestCase {
 
     func testClassification() {
         XCTAssertEqual(classifyGuardEvent(.init(tagged: true, sourcePID: 42), ownPID: 42), .passThrough)
-        XCTAssertEqual(classifyGuardEvent(.init(tagged: true, sourcePID: 99), ownPID: 42), .swallowAndLock(reason: "foreign_pid"))
+        XCTAssertEqual(classifyGuardEvent(.init(tagged: true, sourcePID: 99), ownPID: 42), .swallow)
         XCTAssertEqual(classifyGuardEvent(.init(tagged: false, sourcePID: 42), ownPID: 42), .swallowAndLock(reason: "untagged_input"))
         XCTAssertEqual(classifyGuardEvent(.init(tagged: true, sourcePID: nil), ownPID: 42), .passThrough)
     }
 
-    func testWatchdogAction() {
-        XCTAssertEqual(watchdogAction(onEOF: true), .exitClean)
-        XCTAssertEqual(watchdogAction(onEOF: false), .lockNow)
+    func testALockMadeByOtherMeansEndsTheGuard() {
+        var m = GuardMachine(); start(&m)
+        XCTAssertEqual(m.handle(.sessionLocked, now: 1), released)
+        XCTAssertEqual(m.state, .idle)
+        XCTAssertEqual(m.handle(.sessionLocked, now: 2), [])
+    }
+
+    func testWatchdogLocksOnDeathAndSilenceButNotOnACleanStop() {
+        var link = WatchdogProtocol()
+        XCTAssertEqual(link.received(Data(".".utf8)), .keepWatching)
+        XCTAssertEqual(link.received(nil), .lockNow, "no heartbeat: the daemon hangs")
+        XCTAssertEqual(link.received(Data()), .lockNow, "closed pipe: the daemon died")
+        var clean = WatchdogProtocol()
+        XCTAssertEqual(clean.received(Data("..ST".utf8)), .keepWatching)
+        XCTAssertEqual(clean.received(Data("OP\n".utf8)), .exitClean, "STOP may arrive in pieces")
     }
 
     func testScreenLockedMapping() {

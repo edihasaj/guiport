@@ -28,8 +28,8 @@ That power is the point — but it means **only run guiport binaries you trust**
 `guiport guard` (macOS) shields every display, swallows non-guiport input
 via a HID-level CGEventTap, and performs a real lock
 (`SACLockScreenImmediate`, verified via `CGSSessionScreenIsLocked`) on foreign
-input, max time, tap failure, uncovered displays, daemon signals, or daemon
-death (watchdog on a pipe).
+input, max time, tap failure, uncovered displays, daemon signals, or when the
+daemon dies or stops responding for 5 seconds (watchdog process).
 
 Limits, stated plainly:
 
@@ -37,10 +37,13 @@ Limits, stated plainly:
   boundary** against malicious code already running as the user — that code
   can read the constant and tag its own events. The guard protects against
   a person at the keyboard/screen, not against a compromised user account.
-- Under Secure Event Input (e.g. password fields), macOS may withhold
-  keyboard events from CGEventTaps entirely, so a touch in that state may
-  not be seen by the tap. The shield, watchdog, and max-time lock still
-  apply; keyboard detection during Secure Event Input is not guaranteed.
+- Under Secure Event Input (a focused password field, or Terminal with Secure
+  Keyboard Entry) macOS may hide key presses from event taps. Such keys are
+  then neither refused nor noticed: **they reach the focused app** and do not
+  lock the Mac. Mouse input still does. `guiport guard status` reports
+  `secure_input`. Do not leave a password field focused while guarded.
+- Media, brightness and other system keys are not refused.
+- Input from remote-control tools and mouse jigglers counts as a touch.
 - The guard needs Accessibility (for the event tap) and the Aqua daemon.
   It is not a substitute for FileVault, a login password, or locking the
   machine yourself: the session and its keychain stay unlocked underneath.

@@ -88,8 +88,8 @@ struct GuardCommand: AsyncParsableCommand {
     }
 }
 
-/// Hidden watchdog: reads the daemon's pipe. EOF without a STOP line means
-/// the daemon died, so lock the screen (blocking, retrying).
+/// Hidden watchdog: locks the Mac when the daemon dies or stops responding.
+/// See `WatchdogProtocol`.
 struct GuardWatchdogCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "guard-watchdog", abstract: "Watchdog for the guard daemon.",
@@ -100,11 +100,17 @@ struct GuardWatchdogCommand: AsyncParsableCommand {
         // so leave that group, and ignore the signals sent to stop the daemon.
         if setsid() == -1 { _ = setpgid(0, 0) }
         for sig in [SIGTERM, SIGINT, SIGHUP] { signal(sig, SIG_IGN) }
-        // Blocks until the daemon closes the pipe (EOF).
-        let data = FileHandle.standardInput.readDataToEndOfFile()
-        let clean = String(data: data, encoding: .utf8)?
-            .split(separator: "\n").contains(where: { $0.trimmingCharacters(in: .whitespaces) == "STOP" }) ?? false
-        if !clean { GuardLocker.lockBlocking() }
+        var link = WatchdogProtocol()
+        while true {
+            var descriptor = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&descriptor, 1, Int32(WatchdogProtocol.patience * 1000))
+            if ready < 0, errno == EINTR { continue }
+            switch link.received(ready > 0 ? FileHandle.standardInput.availableData : nil) {
+            case .keepWatching: continue
+            case .exitClean: return
+            case .lockNow: GuardLocker.lockBlocking(); return
+            }
+        }
         #endif
     }
 }

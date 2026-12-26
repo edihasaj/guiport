@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import GuiportCore
@@ -21,6 +22,7 @@ final class GuardController {
     private var tapSource: CFRunLoopSource?
     private var lastTapReenableAt: TimeInterval?
     private var powerAssertion: IOPMAssertionID?
+    private var activity: NSObjectProtocol?
     private var watchdog: Process?
     private var watchdogInput: FileHandle?
     private var deadlineTimer: Timer?
@@ -38,9 +40,10 @@ final class GuardController {
     /// Guarded, or on the way to a verified lock.
     var isActive: Bool { machine.state != .idle }
 
-    private func send(_ event: GuardEvent) {
-        apply(machine.handle(event, now: ProcessInfo.processInfo.systemUptime))
-    }
+    /// Monotonic seconds that keep counting while the Mac sleeps.
+    private static func now() -> TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
+
+    private func send(_ event: GuardEvent) { apply(machine.handle(event, now: Self.now())) }
 
     // MARK: - Socket ops
 
@@ -56,9 +59,10 @@ final class GuardController {
     private func status() -> [String: Any] {
         var out: [String: Any] = ["ok": true, "guarded": machine.state == .guarded,
                                   "state": machine.state.rawValue, "locked": GuardSession.isLocked()]
-        if let deadline = machine.deadline {
-            out["seconds_left"] = max(0, Int(deadline - ProcessInfo.processInfo.systemUptime))
-        }
+        if let deadline = machine.deadline { out["seconds_left"] = max(0, Int(deadline - Self.now())) }
+        // While a password field has focus, macOS may hide key presses from
+        // the guard. See SECURITY.md.
+        if isActive { out["secure_input"] = IsSecureEventInputEnabled() }
         return out
     }
 
@@ -71,20 +75,23 @@ final class GuardController {
         guard let config = try? GuardConfig(maxMinutes: maxMinutes) else {
             return failure("guard_bad_max_minutes", "--max-minutes must be between 1 and \(GuardConfig.maxMaxMinutes)")
         }
-        let effects = machine.handle(.start(config), now: ProcessInfo.processInfo.systemUptime)
-        if case .reject(let code, let message)? = effects.first { return failure(code, message) }
+        guard !isActive else { return failure("guard_already_active", "a guard is already active") }
+        // Set everything up first. If a part fails, undo it and refuse: the Mac
+        // is then exactly as before, and a remote user is not locked out.
         lastTapReenableAt = nil
-        apply(effects)
-        // A cover, tap, assertion or watchdog that could not be set up has
-        // already moved the machine to `locking`.
-        guard machine.state == .guarded else {
-            return failure("guard_setup_failed", "a protection could not be set up; the Mac is being locked instead")
+        let missing = !shield.cover() ? "cover every display" : !startTap() ? "refuse local input"
+            : !spawnWatchdog() ? "start the watchdog" : nil
+        if let missing {
+            stopWatchdog(); stopTap(); shield.remove()
+            return failure("guard_setup_failed", "could not \(missing); the Mac is not guarded")
         }
+        acquirePower()
+        send(.start(config))
         return status()
     }
 
     private func stop(keepUnlocked: Bool) -> [String: Any] {
-        let effects = machine.handle(.stop(keepUnlocked: keepUnlocked), now: ProcessInfo.processInfo.systemUptime)
+        let effects = machine.handle(.stop(keepUnlocked: keepUnlocked), now: Self.now())
         if case .reject(let code, let message)? = effects.first { return ["ok": false, "code": code, "error": message] }
         apply(effects)
         return status()
@@ -103,13 +110,9 @@ final class GuardController {
     private func apply(_ effects: [GuardEffect]) {
         for effect in effects {
             switch effect {
-            case .showShield: if !shield.cover() { send(.displayUncovered) }
             case .hideShield: shield.remove()
-            case .startTap: if !startTap() { send(.tapDisabled(reEnabled: false)) }
             case .stopTap: stopTap()
-            case .acquirePowerAssertion: acquirePower()
             case .releasePowerAssertion: releasePower()
-            case .spawnWatchdog: if !spawnWatchdog() { send(.watchdogDied) }
             case .stopWatchdogClean: stopWatchdog()
             case .lockNow(let reason):
                 FileHandle.standardError.write(Data("[guiport] guard: locking (\(reason))\n".utf8))
@@ -124,7 +127,7 @@ final class GuardController {
     /// Request a lock and check it shortly after, until macOS reports it.
     private func lockStep() {
         guard machine.state == .locking else { return }
-        if GuardSession.isLocked() { send(.lockVerified); return }
+        if GuardSession.isLocked() { send(.sessionLocked); return }
         GuardLocker.requestLock(attempt: lockAttempt)
         lockAttempt += 1
         lockTimer?.invalidate()
@@ -153,9 +156,13 @@ final class GuardController {
                                                  IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                                  "guiport guarded session" as CFString, &id)
         if result == kIOReturnSuccess { powerAssertion = id }
+        // App Nap would delay the heartbeat of a process without visible work.
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "guiport guarded session")
     }
 
     private func releasePower() {
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
         if let id = powerAssertion { IOPMAssertionRelease(id) }
         powerAssertion = nil
     }
@@ -182,11 +189,13 @@ final class GuardController {
         return CGEvent.tapIsEnabled(tap: tap)
     }
 
-    /// Checks the time limit, and the tap itself in case it was turned off
-    /// without a notification.
+    /// Every second: prove to the watchdog that this thread is alive, notice a
+    /// lock made by other means, check the tap and the time limit.
     private func tick() {
+        sendToWatchdog(WatchdogProtocol.heartbeat)
+        if GuardSession.isLocked() { send(.sessionLocked); return }
         if let tap, !CGEvent.tapIsEnabled(tap: tap) { recoverTap() }
-        send(.tick(now: ProcessInfo.processInfo.systemUptime))
+        send(.tick(now: Self.now()))
     }
 
     private func stopTap() {
@@ -200,7 +209,7 @@ final class GuardController {
     /// means input can no longer be refused reliably.
     private func recoverTap() {
         guard let tap else { return }
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = Self.now()
         let repeated = lastTapReenableAt.map { now - $0 < 5 } ?? false
         lastTapReenableAt = now
         CGEvent.tapEnable(tap: tap, enable: true)
@@ -212,7 +221,11 @@ final class GuardController {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { recoverTap(); return true }
         guard isActive else { return true }
         let descriptor = GuardEventDescriptor(tagged: GuardEventTag.isTagged(event), sourcePID: GuardEventTag.sourcePID(event))
-        if classifyGuardEvent(descriptor, ownPID: getpid()) == .passThrough { return true }
+        switch classifyGuardEvent(descriptor, ownPID: getpid()) {
+        case .passThrough: return true
+        case .swallow: return false
+        case .swallowAndLock: break
+        }
         // Lock from the run loop: this callback must return quickly or macOS
         // disables the tap. The event is refused either way.
         CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
@@ -242,14 +255,23 @@ final class GuardController {
         guard (try? process.run()) != nil else { return false }
         watchdog = process
         watchdogInput = pipe.fileHandleForWriting
+        // A stuck watchdog must not block or kill this process.
+        let fd = pipe.fileHandleForWriting.fileDescriptor
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        _ = fcntl(fd, F_SETNOSIGPIPE, 1)
         return true
     }
 
     private func stopWatchdog() {
         watchdog = nil // first, so its exit is not taken for a death
-        try? watchdogInput?.write(contentsOf: Data("STOP\n".utf8))
+        sendToWatchdog(WatchdogProtocol.stopMessage)
         try? watchdogInput?.close()
         watchdogInput = nil
+    }
+
+    private func sendToWatchdog(_ message: String) {
+        guard let fd = watchdogInput?.fileDescriptor else { return }
+        _ = message.withCString { write(fd, $0, strlen($0)) }
     }
 }
 

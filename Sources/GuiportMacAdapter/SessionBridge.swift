@@ -51,7 +51,7 @@ public enum SessionBridge {
         if isDaemon { return false }
         // While guarded, only the daemon's own events pass the guard's tap, so
         // a CLI inside the GUI session must go through it as well.
-        if hasGraphicAccess { return guardStatus()?["guarded"] as? Bool == true }
+        if hasGraphicAccess { return isGuardActive() }
         return FileManager.default.fileExists(atPath: socketPath)
     }
 
@@ -195,7 +195,7 @@ public enum SessionBridge {
         if n > 0,
            let obj = try? JSONSerialization.jsonObject(with: Data(reply[0..<n])) as? [String: Any] {
             if let ok = obj["ok"] as? Bool, !ok {
-                throw GuiportError(code: "bridge_op_failed",
+                throw GuiportError(code: (obj["code"] as? String) ?? "bridge_op_failed",
                                    message: (obj["error"] as? String) ?? "agent op failed")
             }
         }
@@ -226,6 +226,9 @@ public enum SessionBridge {
             throw GuiportError(code: "guard_daemon_unreachable",
                                message: "Aqua input agent not reachable", hint: unreachableHint())
         }
+        // A daemon that hangs must not hang every command with it.
+        var timeout = timeval(tv_sec: 3, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         var data = try JSONSerialization.data(withJSONObject: payload)
         data.append(0x0A)
         try data.withUnsafeBytes { buf in
@@ -246,6 +249,20 @@ public enum SessionBridge {
                                message: (obj["error"] as? String) ?? "agent op failed")
         }
         return obj
+    }
+
+    private static nonisolated(unsafe) var guardActive: (value: Bool, at: TimeInterval)?
+
+    /// Whether a guard is on, remembered briefly because one action asks
+    /// several times. A stale "no" only makes the tap refuse an event.
+    private static func isGuardActive() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let known = guardActive, now - known.at < 0.5 { return known.value }
+        guard FileManager.default.fileExists(atPath: socketPath) else { return false }
+        let state = guardStatus()?["state"] as? String
+        let value = state != nil && state != GuardState.idle.rawValue
+        guardActive = (value, now)
+        return value
     }
 
     /// Guard status when a daemon answers; nil when it does not (status
@@ -338,8 +355,11 @@ public enum SessionBridge {
             while true {
                 let client = accept(fd, nil, nil)
                 if client < 0 { continue }
-                autoreleasepool { handleClient(client) }
-                close(client)
+                // One slow action must not delay guard and status requests.
+                DispatchQueue.global(qos: .userInteractive).async {
+                    autoreleasepool { handleClient(client) }
+                    close(client)
+                }
             }
         }
         acceptThread.name = "com.edihasaj.guiport.daemon.accept"
@@ -360,6 +380,7 @@ public enum SessionBridge {
         OverlayHost.runMain(autospawn: autospawn)  // blocks forever, running the AppKit event loop
     }
 
+    private static let inputLock = NSLock()
     private static nonisolated(unsafe) var signalSources: [DispatchSourceSignal] = []
 
     /// Run `work` on the main run loop and block until it returns. The
@@ -435,11 +456,14 @@ public enum SessionBridge {
 
             // Honour a Stop that landed between forwarding and execution.
             try Cancellation.throwIfCancelled()
+            // Input itself stays strictly one action at a time.
+            inputLock.lock()
+            defer { inputLock.unlock() }
             try Input.executeForwardedOp(op)
         } catch is EarlyOK {
             // overlay-only op; reply ok
         } catch let e as GuiportError {
-            reply = ["ok": false, "error": e.message]
+            reply = ["ok": false, "code": e.code, "error": e.message]
         } catch {
             reply = ["ok": false, "error": "\(error)"]
         }

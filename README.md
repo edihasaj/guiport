@@ -374,9 +374,11 @@ guiport guard stop --keep-unlocked     # tear the guard down without locking
 The guard lives in the Aqua input daemon. It refuses to start when the
 session is already locked, no daemon answers, or Accessibility is missing. It
 cannot unlock a locked Mac.
-It fails closed — locking on max time, a disabled event tap, an uncovered
-display, daemon signals, `guard stop`, or daemon death (a watchdog process
-locks on pipe EOF without a clean-stop message). Guiport's own screenshots,
+If a protection cannot be set up, it refuses to start and changes nothing.
+Once running it fails closed: it locks on max time, a disabled event tap, an
+uncovered display, daemon signals, `guard stop`, or when the daemon dies or
+hangs (a separate watchdog process expects a heartbeat). If macOS ever refuses
+to lock, `guiport guard stop --keep-unlocked` over SSH gives the Mac back. Guiport's own screenshots,
 OCR and streams still show the apps beneath the shield, and screen commands
 fail fast with `screen_locked` while the session is locked. `--app pid:<n>`
 picks an app by process id, which matters when two processes share one bundle
