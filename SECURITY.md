@@ -43,7 +43,10 @@ Limits, stated plainly:
   lock the Mac. Mouse input still does. `guiport guard status` reports
   `secure_input`. Do not leave a password field focused while guarded.
 - Media, brightness and other system keys are not refused.
-- Input from remote-control tools and mouse jigglers counts as a touch.
+- Clicks, keys and scrolling count as a touch from any source, including
+  remote-control tools. A bare pointer move locks only when it comes from
+  hardware; one posted by another program, such as a keep-awake helper, is
+  refused without locking.
 - The guard needs Accessibility (for the event tap) and the Aqua daemon.
   It is not a substitute for FileVault, a login password, or locking the
   machine yourself: the session and its keychain stay unlocked underneath.

@@ -83,6 +83,13 @@ final class GuardTests: XCTestCase {
         XCTAssertEqual(classifyGuardEvent(.init(tagged: true, sourcePID: nil), ownPID: 42), .passThrough)
     }
 
+    /// A keep-awake helper that nudged the pointer every 5 seconds locked the Mac.
+    func testOnlyABarePointerMoveFromAnotherProgramIsRefusedWithoutLocking() {
+        XCTAssertEqual(classifyGuardEvent(.init(tagged: false, sourcePID: 99, isPointerMove: true), ownPID: 42), .swallow)
+        XCTAssertEqual(classifyGuardEvent(.init(tagged: false, sourcePID: nil, isPointerMove: true), ownPID: 42), .swallowAndLock(reason: "untagged_input"))
+        XCTAssertEqual(classifyGuardEvent(.init(tagged: false, sourcePID: 99, isPointerMove: false), ownPID: 42), .swallowAndLock(reason: "untagged_input"))
+    }
+
     func testALockMadeByOtherMeansEndsTheGuard() {
         var m = GuardMachine(); start(&m)
         XCTAssertEqual(m.handle(.sessionLocked, now: 1), released)

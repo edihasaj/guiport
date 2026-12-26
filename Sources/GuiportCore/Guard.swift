@@ -122,7 +122,7 @@ public struct GuardMachine: Equatable, Sendable {
 
 public enum GuardEventDecision: Equatable, Sendable {
     case passThrough
-    /// Refused without locking: another guiport process, not a person.
+    /// Refused without locking: another program, not a person at the Mac.
     case swallow
     case swallowAndLock(reason: String)
 }
@@ -132,18 +132,26 @@ public enum GuardEventDecision: Equatable, Sendable {
 public struct GuardEventDescriptor: Equatable, Sendable {
     public let tagged: Bool
     public let sourcePID: Int32?
-    public init(tagged: Bool, sourcePID: Int32?) {
-        self.tagged = tagged; self.sourcePID = sourcePID
+    /// A pointer move with no button held.
+    public let isPointerMove: Bool
+    public init(tagged: Bool, sourcePID: Int32?, isPointerMove: Bool = false) {
+        self.tagged = tagged; self.sourcePID = sourcePID; self.isPointerMove = isPointerMove
     }
 }
 
 /// Only the daemon's own tagged events pass. A tagged event from another pid
 /// is a guiport CLI that began posting directly just before the guard started;
-/// it is refused, but nobody touched the Mac, so it does not lock.
+/// it is refused, but nobody touched the Mac, so it does not lock. The same
+/// goes for a bare pointer move posted by another program: keep-awake helpers
+/// nudge the pointer every few seconds. Hardware reports no pid, so touching a
+/// real mouse locks, and so does any click, scroll or key from any source.
 /// This is deliberately *not* a security boundary against malicious code
 /// already running as the user. See SECURITY.md.
 public func classifyGuardEvent(_ event: GuardEventDescriptor, ownPID: Int32) -> GuardEventDecision {
-    guard event.tagged else { return .swallowAndLock(reason: "untagged_input") }
+    guard event.tagged else {
+        if event.isPointerMove, let pid = event.sourcePID, pid != ownPID { return .swallow }
+        return .swallowAndLock(reason: "untagged_input")
+    }
     if let pid = event.sourcePID, pid != ownPID { return .swallow }
     return .passThrough
 }

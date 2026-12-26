@@ -220,7 +220,8 @@ final class GuardController {
     fileprivate func allow(type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { recoverTap(); return true }
         guard isActive else { return true }
-        let descriptor = GuardEventDescriptor(tagged: GuardEventTag.isTagged(event), sourcePID: GuardEventTag.sourcePID(event))
+        let descriptor = GuardEventDescriptor(tagged: GuardEventTag.isTagged(event), sourcePID: GuardEventTag.sourcePID(event),
+                                              isPointerMove: type == .mouseMoved)
         switch classifyGuardEvent(descriptor, ownPID: getpid()) {
         case .passThrough: return true
         case .swallow: return false
@@ -229,10 +230,21 @@ final class GuardController {
         // Lock from the run loop: this callback must return quickly or macOS
         // disables the tap. The event is refused either way.
         CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
-            MainActor.assumeIsolated { GuardController.shared.send(.foreignInput) }
+            MainActor.assumeIsolated {
+                GuardController.shared.logForeignInput(type: type, pid: descriptor.sourcePID)
+                GuardController.shared.send(.foreignInput)
+            }
         }
         CFRunLoopWakeUp(CFRunLoopGetMain())
         return false
+    }
+
+    /// Says what caused the lock: the kind of event and who sent it. Never
+    /// which key.
+    private func logForeignInput(type: CGEventType, pid: Int32?) {
+        guard machine.state == .guarded else { return }
+        let source = pid.map { "pid \($0) \(NSRunningApplication(processIdentifier: $0)?.bundleIdentifier ?? "")" } ?? "hardware"
+        FileHandle.standardError.write(Data("[guiport] guard: input type \(type.rawValue) from \(source)\n".utf8))
     }
 
     // MARK: - Watchdog
