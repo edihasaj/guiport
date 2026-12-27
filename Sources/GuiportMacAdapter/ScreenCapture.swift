@@ -27,10 +27,8 @@ enum ScreenCapture {
             // SCShareableContent listing does NOT require Screen Recording and so
             // never triggers the TCC prompt or enrols the binary. SCScreenshotManager
             // capture does. Errors are swallowed — this is best-effort.
-            // Over SSH macOS would ask about `sshd-session`; the agent asks about guiport.
-            if GuiSession.isNeeded { _ = canCapture(); return }
-            // In this process: it is the one that waits for the person's answer.
-            _ = try? CaptureTurn.take { try captureInProcess(.display(CGMainDisplayID()), scale: 1.0) }
+            // Through the helper, so macOS asks about the copy that will record.
+            _ = canCapture()
         } else {
             _ = CGDisplayCreateImage(CGMainDisplayID())
         }

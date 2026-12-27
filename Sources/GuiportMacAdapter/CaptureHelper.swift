@@ -34,10 +34,11 @@ public enum CaptureHelper {
 
     static func capture(_ source: Source, scale: CGFloat) throws -> CGImage {
         try CaptureTurn.take {
-            guard let program = program(at: Bundle.main.executablePath) else {
+            let inGuiSession = GuiSession.isNeeded, own = Bundle.main.executablePath
+            // The agent chooses the program itself, see `GuiSession.program`.
+            guard let program = inGuiSession ? program(at: own) : recorder(at: own) else {
                 return try ScreenCapture.captureInProcess(source, scale: scale)
             }
-            let inGuiSession = GuiSession.isNeeded
             do {
                 return try retrying {
                     var reply = try run(program, [command] + source.arguments + ["--scale", "\(scale)"],
@@ -50,6 +51,11 @@ public enum CaptureHelper {
                 return try ScreenCapture.captureInProcess(source, scale: scale)
             }
         }
+    }
+
+    /// The program that records: guiport's copy in a fixed place if possible.
+    static func recorder(at path: String?) -> String? {
+        program(at: path).map { RecordingApp.program(for: $0) ?? $0 }
     }
 
     /// This program, or the installed one when Homebrew has replaced and removed
