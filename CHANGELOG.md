@@ -4,6 +4,16 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.2.2] — 2026-12-27
+
+Apps no longer freeze behind the guard's cover, so streams of a covered Mac keep
+running.
+
+### Fixed
+- Apps keep drawing under the guard's cover. macOS took them for hidden and stopped
+  redrawing them, so most streams on a guarded Mac delivered one frame and then
+  nothing until somebody took a screenshot.
+
 ## [0.2.1] — 2026-12-27
 
 Pictures of a single window work again, and captures over SSH no longer make
