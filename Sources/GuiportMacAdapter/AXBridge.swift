@@ -25,6 +25,13 @@ enum AXBridge {
         return err == .success ? count : 0
     }
 
+    static func windowTitles(pid: pid_t) -> [String] {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXTraversal.application(pid), kAXWindowsAttribute as CFString, &ref) == .success,
+              let windows = ref as? [AXUIElement] else { return [] }
+        return windows.compactMap { stringAttr($0, kAXTitleAttribute as CFString) }
+    }
+
     // MARK: - Observe
 
     static func observe(target: AppTarget) throws -> AXSummary {
@@ -35,7 +42,7 @@ enum AXBridge {
             name: target.name,
             bundleId: target.bundleId,
             pid: target.pid,
-            active: NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
+            active: Activation.isFrontmost(pid: target.pid),
             windowCount: windowCount(pid: target.pid)
         )
 

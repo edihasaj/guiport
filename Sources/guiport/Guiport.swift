@@ -49,6 +49,8 @@ struct Guiport: AsyncParsableCommand {
             LifecycleCommand.self,
             LogsCommand.self,
             FsCommand.self,
+            GuardCommand.self,
+            GuardWatchdogCommand.self,
         ],
         defaultSubcommand: nil
     )

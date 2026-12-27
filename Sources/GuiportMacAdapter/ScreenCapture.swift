@@ -80,7 +80,9 @@ enum ScreenCapture {
             throw GuiportError(code: "capture_failed", message: "no shareable display for id \(displayID)",
                                hint: "Grant Screen Recording permission and retry.")
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        // Exclude guard shield windows: guiport's own captures show the apps
+        // beneath, not the cover. Legacy macOS 13 capture has no exclusion.
+        let filter = SCContentFilter(display: display, excludingWindows: GuardShieldRegistry.excludedWindows(from: content))
         let config = SCStreamConfiguration()
         config.width = Int(CGFloat(display.width) * scale)
         config.height = Int(CGFloat(display.height) * scale)
