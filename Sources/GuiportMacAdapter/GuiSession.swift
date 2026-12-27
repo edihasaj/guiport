@@ -107,7 +107,8 @@ enum GuiSession {
             return
         }
         guard send(["ok": true], to: connection), let files = Descriptors.receive(2, over: connection) else { return }
-        let own = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GUIPORT_") }
+        // The agent's own folder is not the caller's.
+        let own = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GUIPORT_") && !["PWD", "OLDPWD"].contains($0.key) }
         let environment = own.merging(Self.settings(in: settings)) { $1 }
 
         var actions: posix_spawn_file_actions_t?
@@ -120,11 +121,11 @@ enum GuiSession {
         var pid: pid_t = 0
         let started = Responsibility.spawnDisclaimed(program(arguments), arguments, environment: environment,
                                                      actions: &actions, isolated: true, pid: &pid)
-        if started != 0 {
-            FileHandle(fileDescriptor: files[1]).write(Data("guiport: could not start the capture: \(String(cString: strerror(started)))\n".utf8))
-        }
         for file in files { close(file) }
-        guard started == 0 else { return }
+        guard started == 0 else {
+            _ = send(["error": "the guiport agent could not start the capture: \(String(cString: strerror(started)))"], to: connection)
+            return
+        }
 
         let child = Child(pid)
         let ended = DispatchSemaphore(value: 0)
@@ -230,7 +231,7 @@ enum CaptureProcess {
     }
 
     /// Returns the wait status once it is gone. Call it exactly once.
-    func wait() -> Int32 {
+    func wait() throws -> Int32 {
         switch self {
         case .child(let pid):
             var status: Int32 = 0
@@ -238,8 +239,11 @@ enum CaptureProcess {
             return status
         case .agent(let connection):
             defer { close(connection) }
-            // No status: the agent stopped, and its commands with it.
-            return (GuiSession.readLine(from: connection)?["status"] as? Int).map { Int32(truncatingIfNeeded: $0) } ?? SIGKILL
+            let end = GuiSession.readLine(from: connection)
+            if let status = end?["status"] as? Int { return Int32(truncatingIfNeeded: status) }
+            // Without any news the agent stopped, and its commands with it.
+            throw GuiportError(code: "agent_failed", message: end?["error"] as? String ?? "the guiport agent stopped during the capture",
+                               hint: "Run `guiport agent restart`, then retry.")
         }
     }
 }

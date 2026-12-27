@@ -316,7 +316,8 @@ Pictures and streams go through the same daemon. Without it macOS blames a
 capture that was started over SSH on `sshd-session` and asks on that Mac whether
 it may "bypass the system private window picker". That dialog stays in front of
 every app until somebody answers it. The daemon starts the capture as guiport,
-which already has the permission, so nothing is asked.
+which already has the permission, so nothing is asked. It always starts the
+installed guiport, also when a development build asks for the picture.
 
 ```sh
 guiport agent install     # run once; writes a LaunchAgent + starts the daemon

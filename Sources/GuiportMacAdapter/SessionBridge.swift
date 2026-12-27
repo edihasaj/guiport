@@ -389,9 +389,8 @@ public enum SessionBridge {
         guard ProcessInfo.processInfo.environment["GUIPORT_DAEMON_AUTOSPAWN"] != "1" else {
             throw GuiportError(code: "agent_not_installed", message: "the guiport agent is not installed")
         }
-        let connection = dup(client), own = currentBinaryPath()
+        let connection = fcntl(client, F_DUPFD_CLOEXEC, 0), own = currentBinaryPath()
         guard connection >= 0 else { throw GuiportError(code: "daemon_socket", message: "no free file descriptor") }
-        _ = fcntl(connection, F_SETFD, FD_CLOEXEC)
         Thread.detachNewThread {
             GuiSession.serve(op, over: connection) { GuiSession.program(for: $0, own: own) }
             close(connection)

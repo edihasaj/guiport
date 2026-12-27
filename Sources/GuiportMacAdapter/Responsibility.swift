@@ -42,7 +42,8 @@ public enum Responsibility {
             }
         }
 
-        let status = child.wait()
+        let status: Int32
+        do { status = try child.wait() } catch { fail(error) }
         if status & 0x7f == 0 {           // exited normally → forward exit code
             exit((status >> 8) & 0xff)
         }
@@ -59,10 +60,7 @@ public enum Responsibility {
         if sub == "stream", GuiSession.isNeeded {
             do {
                 if let agent = try GuiSession.start(arguments, output: 1, error: 2) { return agent }
-            } catch {
-                FileHandle.standardError.write(Data("Error: \(error)\n".utf8))
-                exit(1)
-            }
+            } catch { fail(error) }
             GuiSession.warnAboutMissingAgent()
         }
         guard let ownPath = Bundle.main.executablePath else { return nil }
@@ -70,6 +68,11 @@ public enum Responsibility {
         // stdio inherited by default (no file actions) → transparent passthrough.
         var pid: pid_t = 0
         return spawnDisclaimed(program, arguments, pid: &pid) == 0 ? .child(pid) : nil
+    }
+
+    private static func fail(_ error: Error) -> Never {
+        FileHandle.standardError.write(Data("Error: \(error)\n".utf8))
+        exit(1)
     }
 
     /// Whether macOS checks this process's own permissions, not its terminal's.

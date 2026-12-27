@@ -126,7 +126,7 @@ public enum CaptureHelper {
         // It has answered or is stuck. Either way it must be gone, with its
         // connection, before the next capture starts.
         if !finished { process.signal(SIGKILL) }
-        _ = process.wait()
+        _ = try process.wait()
         guard finished else { throw CaptureTurn.noAnswer(after: limit) }
         return output
     }

@@ -31,8 +31,9 @@ final class GuiSessionTests: XCTestCase {
         setenv("GUIPORT_AGENT_DAEMON", "1", 1)
         defer { unsetenv("GUIPORT_TEST"); unsetenv("GUIPORT_AGENT_DAEMON") }
         let run = try start(["capture-helper", "--display", "1"])
-        XCTAssertEqual(run.process.wait(), 7 << 8)
-        XCTAssertEqual(try run.output(), "capture-helper --display 1|\(FileManager.default.currentDirectoryPath)|from the caller|agent=|1\n")
+        XCTAssertEqual(try run.process.wait(), 7 << 8)
+        let here = try XCTUnwrap(realpath(".", nil).map { String(cString: $0) })
+        XCTAssertEqual(try run.output(), "capture-helper --display 1|\(here)|from the caller|agent=|1\n")
         XCTAssertEqual(try run.errors(), "problem\n")
     }
 
@@ -49,7 +50,7 @@ final class GuiSessionTests: XCTestCase {
         let run = try start(["stream"])
         try run.waitForOutput("ready\n")
         run.process.signal(SIGINT)
-        XCTAssertEqual(run.process.wait(), 3 << 8)
+        XCTAssertEqual(try run.process.wait(), 3 << 8)
         XCTAssertEqual(try run.output(), "ready\nstopped\n")
     }
 
@@ -63,6 +64,21 @@ final class GuiSessionTests: XCTestCase {
         close(connection)
         XCTAssertEqual(run.served.wait(timeout: .now() + GuiSession.grace + 5), .success)
         XCTAssertEqual(kill(pid, 0), -1)
+    }
+
+    /// It used to look like a missing permission, which opened System Settings.
+    func testACaptureThatCannotStartIsReported() throws {
+        let run = try start(["capture-helper"])
+        XCTAssertThrowsError(try run.process.wait()) {
+            let error = $0 as? GuiportError
+            XCTAssertEqual(error?.code, "agent_failed")
+            XCTAssertEqual(error?.message, "the guiport agent could not start the capture: No such file or directory")
+        }
+        XCTAssertEqual(run.served.wait(timeout: .now() + 5), .success)
+        for code in ["agent_failed", "agent_outdated", "bridge_no_reply", "daemon_socket"] {
+            XCTAssertTrue(ScreenCapture.isGranted { throw GuiportError(code: code, message: "") }, code)
+        }
+        XCTAssertFalse(ScreenCapture.isGranted { throw GuiportError(code: "capture_refused", message: "") })
     }
 
     func testTheAgentRunsOnlyCaptures() throws {
@@ -79,7 +95,6 @@ final class GuiSessionTests: XCTestCase {
             XCTAssertEqual(($0 as? GuiportError)?.code, "agent_outdated")
             XCTAssertEqual(($0 as? GuiportError)?.hint, "Run `guiport agent restart`, then retry.")
         }
-        XCTAssertTrue(ScreenCapture.isGranted { throw GuiportError(code: "agent_outdated", message: "") }, "not a missing permission")
         XCTAssertFalse(try answer(["ok": false, "code": "agent_not_installed"]), "the caller starts it itself")
         XCTAssertThrowsError(try answer(nil)) { XCTAssertEqual(($0 as? GuiportError)?.code, "bridge_no_reply") }
     }

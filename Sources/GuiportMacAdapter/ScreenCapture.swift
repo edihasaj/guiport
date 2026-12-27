@@ -27,6 +27,8 @@ enum ScreenCapture {
             // SCShareableContent listing does NOT require Screen Recording and so
             // never triggers the TCC prompt or enrols the binary. SCScreenshotManager
             // capture does. Errors are swallowed — this is best-effort.
+            // Over SSH macOS would ask about `sshd-session`; the agent asks about guiport.
+            if GuiSession.isNeeded { _ = canCapture(); return }
             // In this process: it is the one that waits for the person's answer.
             _ = try? CaptureTurn.take { try captureInProcess(.display(CGMainDisplayID()), scale: 1.0) }
         } else {
@@ -46,10 +48,12 @@ enum ScreenCapture {
     }
 
     /// macOS refuses at once when the permission is missing. No answer at all, or
-    /// an outdated agent, says nothing about it; the real capture then reports it.
+    /// a problem with the agent, says nothing about it; the real capture then
+    /// reports it.
     static func isGranted(_ probe: () throws -> CGImage) -> Bool {
         do { _ = try probe(); return true } catch {
-            return [CaptureTurn.timeoutCode, GuiSession.outdatedCode].contains((error as? GuiportError)?.code)
+            guard let code = (error as? GuiportError)?.code else { return false }
+            return ![CaptureHelper.refusedCode, "capture_failed"].contains(code)
         }
     }
 
