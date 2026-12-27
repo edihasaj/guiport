@@ -27,6 +27,8 @@ struct GuardCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Start a guarded session.")
         @Option(name: .long, help: "Maximum guard duration in minutes (1...480, default 60).")
         var maxMinutes: Int = GuardConfig.defaultMaxMinutes
+        @Flag(name: .long, help: "Unlock the Mac first if it is locked. Needs `guiport unlock setup` once.")
+        var unlock = false
         @OptionGroup var output: OutputOption
 
         mutating func validate() throws {
@@ -37,14 +39,27 @@ struct GuardCommand: AsyncParsableCommand {
 
         func run() async throws {
             #if canImport(GuiportMacAdapter)
-            if GuardSession.isLocked() { throw GuiportError.screenLocked() }
+            let unlocking = GuardSession.isLocked()
+            if unlocking, !unlock { throw GuiportError.screenLocked() }
             guard SessionBridge.isDaemonRunning() else { throw GuiportError.guardDaemonUnreachable() }
             guard Adapter.current.isAccessibilityTrusted() else {
                 throw GuiportError(code: "ax_not_trusted",
                                    message: "Accessibility permission required for the guard event tap",
                                    hint: "Grant Accessibility to guiport, then retry `guiport guard start`.")
             }
-            let reply = try SessionBridge.sendReturning(["op": "guard_start", "maxMinutes": maxMinutes])
+            var reply = try SessionBridge.sendReturning(["op": "guard_start", "maxMinutes": maxMinutes, "unlock": unlocking])
+            if unlocking {
+                // The daemon gives up by itself before this does.
+                let deadline = Date().addingTimeInterval(45)
+                while reply["unlock"] as? String == "unlocking", Date() < deadline {
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                    reply = try SessionBridge.sendReturning(["op": "guard_status"])
+                }
+                guard reply["guarded"] as? Bool == true else {
+                    throw GuiportError(code: (reply["unlock_code"] ?? reply["code"]) as? String ?? "unlock_failed",
+                                       message: (reply["unlock_error"] ?? reply["error"]) as? String ?? "the Mac could not be unlocked")
+                }
+            }
             GuardEmit.print(reply, pretty: output.pretty)
             #else
             throw GuiportError(code: "unsupported", message: "guard is macOS-only")

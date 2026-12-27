@@ -30,6 +30,10 @@ final class GuardController {
     private var lockTimer: Timer?
     private var lockAttempt = 0
     private var exitWhenReleased = false
+    private var maxMinutes = GuardConfig.defaultMaxMinutes
+    private lazy var unlocker = GuardUnlocker(
+        startGuard: { [unowned self] in start(maxMinutes: maxMinutes) },
+        helperLeft: { [unowned self] in if isActive { send(.stop(keepUnlocked: false)) } })
 
     private init() {
         // No queue: AppKit posts this on the main thread already.
@@ -50,7 +54,9 @@ final class GuardController {
 
     func handleOp(_ op: [String: Any]) -> [String: Any] {
         switch op["op"] as? String {
-        case "guard_start": return start(maxMinutes: (op["maxMinutes"] as? Int) ?? GuardConfig.defaultMaxMinutes)
+        case "guard_start":
+            let minutes = (op["maxMinutes"] as? Int) ?? GuardConfig.defaultMaxMinutes
+            return op["unlock"] as? Bool == true && GuardSession.isLocked() ? unlock(maxMinutes: minutes) : start(maxMinutes: minutes)
         case "guard_stop": return stop(keepUnlocked: (op["keepUnlocked"] as? Bool) ?? false)
         case "guard_status": return status()
         default: return ["ok": false, "code": "guard_unknown_op", "error": "unknown guard op"]
@@ -64,7 +70,27 @@ final class GuardController {
         // While a password field has focus, macOS may hide key presses from
         // the guard. See SECURITY.md.
         if isActive { out["secure_input"] = IsSecureEventInputEnabled() }
+        switch unlocker.phase {
+        case .idle: break
+        case .unlocking: out["unlock"] = "unlocking"
+        case .holding: out["unlock"] = "holding"
+        case .failed(let code, let message): out["unlock"] = "failed"; out["unlock_code"] = code; out["unlock_error"] = message
+        }
         return out
+    }
+
+    /// Answers at once; the client follows the progress with `guard_status`.
+    private func unlock(maxMinutes: Int) -> [String: Any] {
+        // Check what can fail before unlocking anything.
+        guard AXIsProcessTrusted() else {
+            return ["ok": false, "code": "ax_not_trusted", "error": "Accessibility permission required for the guard event tap"]
+        }
+        guard (try? GuardConfig(maxMinutes: maxMinutes)) != nil else {
+            return ["ok": false, "code": "guard_bad_max_minutes", "error": "--max-minutes must be between 1 and \(GuardConfig.maxMaxMinutes)"]
+        }
+        self.maxMinutes = maxMinutes
+        if let failure = unlocker.begin() { return ["ok": false, "code": failure.rawValue, "error": failure.message] }
+        return status()
     }
 
     private func start(maxMinutes: Int) -> [String: Any] {
@@ -92,6 +118,9 @@ final class GuardController {
     }
 
     private func stop(keepUnlocked: Bool) -> [String: Any] {
+        if machine.state == .idle, unlocker.isBusy { unlocker.end(); return status() }
+        // A Mac that guiport unlocked is locked again in any case.
+        let keepUnlocked = keepUnlocked && !unlocker.isBusy
         let effects = machine.handle(.stop(keepUnlocked: keepUnlocked), now: Self.now())
         if case .reject(let code, let message)? = effects.first { return ["ok": false, "code": code, "error": message] }
         apply(effects)
@@ -118,10 +147,12 @@ final class GuardController {
             case .lockNow(let reason):
                 FileHandle.standardError.write(Data("[guiport] guard: locking (\(reason))\n".utf8))
                 lockAttempt = 0
+                unlocker.end() // macOS locks for this too: a second way to the same lock
                 lockStep()
             case .reject: break
             }
         }
+        if !isActive { unlocker.end() }
         if !isActive, exitWhenReleased { exit(0) }
     }
 

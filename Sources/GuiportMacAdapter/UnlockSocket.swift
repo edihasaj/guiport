@@ -4,7 +4,7 @@ import Foundation
 import GuiportCore
 
 /// Line-based Unix socket, used by both ends of the unlock helper.
-public final class UnlockSocket {
+public final class UnlockSocket: @unchecked Sendable {
     public let fd: Int32
     private var buffer = Data()
 
@@ -15,6 +15,11 @@ public final class UnlockSocket {
     }
 
     deinit { close(fd) }
+
+    /// Ends both directions now, also for a thread that is reading. The
+    /// descriptor itself closes with the last reference, so it cannot be
+    /// reused under that thread.
+    public func shutDown() { shutdown(fd, SHUT_RDWR) }
 
     public static func address(_ path: String) -> sockaddr_un? {
         var address = sockaddr_un()
