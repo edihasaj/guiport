@@ -42,7 +42,10 @@ the unlock and the cover, and the Mac locked 0.08 seconds after disconnecting.
   the Mac is not locked, so the password can never land in an app.
 - One attempt per request. A refused password is deleted, and unlocking stays
   off until setup runs again. No retries. When a typed password does not unlock
-  the Mac twice in a row, unlocking turns itself off (`guiport unlock on`).
+  the Mac twice in a row, unlocking turns itself off (`guiport unlock on`). The
+  count is on disk and includes clients that left early.
+- When the client leaves while the helper types, the helper deletes what it
+  typed. Leftovers would make the next password wrong.
 - Before the sign-in, the helper checks that the process at the other end of the
   connection is Apple's, runs as root and lives in the protected system folder.
   Port 5900 is not reserved: with Screen Sharing off, any program could listen
@@ -120,8 +123,8 @@ tested alone:
 public protocol UnlockConnection: AnyObject {
     var isAlive: Bool { get }
     func wake() throws
-    /// `mayType` is asked before every character; false stops typing and throws.
-    func typePasswordAndReturn(_ password: String, mayType: () -> Bool) throws
+    /// Both are asked before every key; false stops typing and throws.
+    func typePasswordAndReturn(_ password: String, isLocked: () -> Bool, isWanted: () -> Bool) throws
     func close()
 }
 public protocol UnlockConnecting {
@@ -137,3 +140,7 @@ public protocol UnlockConnecting {
 - A sleeping Mac cannot be reached. Screen Sharing must be on.
 - Any process of the same user can ask for an unlock, and can claim `guarded`
   without a cover. The helper cannot tell.
+- If a person unlocks with Touch ID or a watch in the second the helper types, a
+  key or two can reach an app before macOS reports the unlock.
+- Setup copies the binary it was started from. It cannot know whether another
+  program replaced that file before `sudo` ran.

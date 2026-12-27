@@ -26,7 +26,6 @@ public final class UnlockHelperServer: @unchecked Sendable {
     private let log = Logger(subsystem: UnlockHelperPlist.label, category: "unlock")
     private let stateLock = NSLock()
     private var active = false
-    private var failedUnlocks = 0
 
     public init(root: UnlockRoot = UnlockRoot(), checks: UnlockChecks = .real, connector: UnlockConnecting,
                 timing: Timing = Timing()) {
@@ -115,7 +114,8 @@ public final class UnlockHelperServer: @unchecked Sendable {
             let opened = try connector.connect(user: config.user, password: password)
             connection = opened
             try opened.wake()
-            try opened.typePasswordAndReturn(password) { self.isLocked(for: config.uid) && client.peerIsOpen }
+            try opened.typePasswordAndReturn(password, isLocked: { self.isLocked(for: config.uid) },
+                                             isWanted: { client.peerIsOpen })
         } catch {
             if error as? UnlockError == .passwordRefused {
                 // Never offer a refused password twice: macOS slows down and
@@ -127,12 +127,13 @@ public final class UnlockHelperServer: @unchecked Sendable {
             return
         }
         reply(client, .typed)
-        guard let opened = connection, waitForUnlock(uid: config.uid, client: client, connection: opened) else {
+        let unlocked = waitForUnlock(uid: config.uid)
+        // A typed password that did not unlock counts as a wrong one for macOS,
+        // which slows down and finally blocks sign-in. So it counts here too,
+        // whether or not anybody still waits for it.
+        try? UnlockStorage.noteUnlock(succeeded: unlocked, root: root)
+        guard unlocked, let opened = connection else {
             log.error("the Mac did not unlock")
-            // Each one counts as a wrong password for macOS, which slows down
-            // and finally blocks sign-in. Two in a row turn unlocking off.
-            if client.peerIsOpen, connection?.isAlive == true { failedUnlocks += 1 }
-            if failedUnlocks >= 2 { try? UnlockStorage.setEnabled(false, root: root); failedUnlocks = 0 }
             reply(client, .failure(.failed))
             return
         }
@@ -141,16 +142,17 @@ public final class UnlockHelperServer: @unchecked Sendable {
             reply(client, .failure(.failed))
             return
         }
-        failedUnlocks = 0
         reply(client, .holding)
         log.notice("unlocked and covered")
         hold(client: client, connection: opened, uid: config.uid)
         log.notice("session ended")
     }
 
-    private func waitForUnlock(uid: UInt32, client: UnlockSocket, connection: UnlockConnection) -> Bool {
+    /// Waits also when the client has left: disconnecting before macOS has
+    /// checked the password could lock first and unlock after.
+    private func waitForUnlock(uid: UInt32) -> Bool {
         let deadline = Date().addingTimeInterval(timing.unlock)
-        while Date() < deadline, client.peerIsOpen, connection.isAlive {
+        while Date() < deadline {
             if let console = checks.console(), console.uid == uid, !console.locked { return true }
             usleep(20_000)
         }

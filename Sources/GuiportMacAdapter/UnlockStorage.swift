@@ -23,6 +23,9 @@ public struct UnlockConfig: Codable, Equatable, Sendable {
     public var user: String
     public var enabled: Bool
     public var version: String
+    /// Typed passwords in a row that did not unlock the Mac. Kept on disk, so
+    /// a restarted helper goes on counting.
+    public var failedUnlocks: Int?
     public init(uid: UInt32, user: String, enabled: Bool, version: String) {
         self.uid = uid; self.user = user; self.enabled = enabled; self.version = version
     }
@@ -174,6 +177,16 @@ public enum UnlockStorage {
                                   expectedOwner: uid_t = expectedOwner) throws {
         var cfg = try readConfig(root: root, expectedOwner: expectedOwner)
         cfg.enabled = enabled
+        cfg.failedUnlocks = nil
+        try writeConfig(cfg, root: root, expectedOwner: expectedOwner)
+    }
+
+    /// The second failure in a row turns unlocking off.
+    public static func noteUnlock(succeeded: Bool, root: UnlockRoot, expectedOwner: uid_t = expectedOwner) throws {
+        var cfg = try readConfig(root: root, expectedOwner: expectedOwner)
+        if succeeded, cfg.failedUnlocks == nil { return }
+        cfg.failedUnlocks = succeeded ? nil : (cfg.failedUnlocks ?? 0) + 1
+        if (cfg.failedUnlocks ?? 0) >= 2 { cfg.enabled = false; cfg.failedUnlocks = nil }
         try writeConfig(cfg, root: root, expectedOwner: expectedOwner)
     }
 

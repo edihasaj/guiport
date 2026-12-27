@@ -3,7 +3,7 @@ import CommonCrypto
 import CryptoKit
 import Darwin
 import GuiportCore
-import GuiportMacAdapter
+@testable import GuiportMacAdapter
 import XCTest
 
 /// A Screen Sharing server with the real sign-in, for one client.
@@ -100,7 +100,7 @@ final class ScreenSharingClientTests: XCTestCase {
         let server = FakeScreenSharing(), connection = try connect(server)
         XCTAssertEqual(server.login, ["tester", password])
         try connection.wake()
-        try connection.typePasswordAndReturn(password) { true }
+        try connection.typePasswordAndReturn(password, isLocked: { true }, isWanted: { true })
         XCTAssertTrue(connection.isAlive)
         connection.close(); connection.close()
         XCTAssertFalse(connection.isAlive)
@@ -113,16 +113,33 @@ final class ScreenSharingClientTests: XCTestCase {
     func testStopsTypingOnceTheMacIsUnlockedAndReleasesShift() throws {
         let server = FakeScreenSharing(), connection = try connect(server)
         var questions = 0
-        XCTAssertEqual(error { try connection.typePasswordAndReturn(password) { questions += 1; return questions < 3 } }, .notLocked)
+        XCTAssertEqual(error { try connection.typePasswordAndReturn(password, isLocked: { questions += 1; return questions < 3 }, isWanted: { true }) }, .notLocked)
         connection.close()
         _ = server.ended.wait(timeout: .now() + 2)
         XCTAssertEqual(server.keys.map(\.key), [0x61, 0x61, 0xFFE1, 0xFFE1], "no B, and Shift is up again")
     }
 
+    func testTakesBackWhatItTypedWhenNobodyWaitsAnyMore() throws {
+        let server = FakeScreenSharing(), connection = try connect(server)
+        var questions = 0
+        XCTAssertEqual(error { try connection.typePasswordAndReturn("abcd", isLocked: { true }, isWanted: { questions += 1; return questions < 4 }) }, .cancelled)
+        connection.close()
+        _ = server.ended.wait(timeout: .now() + 2)
+        XCTAssertEqual(server.keys.filter(\.down).map(\.key), [0x61, 0x62, 0x63, 0xFF08, 0xFF08, 0xFF08])
+    }
+
+    func testFindsTheProcessAtTheOtherEnd() throws {
+        let server = FakeScreenSharing()
+        var owners: [pid_t] = []
+        let connection = try connect(server) { owners = try ScreenSharingOwner.serverProcesses(client: $0) }
+        XCTAssertEqual(owners, [getpid()])
+        connection.close()
+    }
+
     func testReturnIsReleasedAlthoughItUnlockedTheMac() throws {
         let server = FakeScreenSharing(), connection = try connect(server)
         var questions = 0
-        try connection.typePasswordAndReturn("a") { questions += 1; return questions <= 2 }
+        try connection.typePasswordAndReturn("a", isLocked: { questions += 1; return questions <= 2 }, isWanted: { true })
         connection.close()
         _ = server.ended.wait(timeout: .now() + 2)
         XCTAssertEqual(server.keys.last?.key, 0xFF0D)
@@ -151,7 +168,7 @@ final class ScreenSharingClientTests: XCTestCase {
         let server = FakeScreenSharing()
         server.dropAfterKeys = 3
         let connection = try connect(server)
-        XCTAssertEqual(error { try connection.typePasswordAndReturn("aaaaaaaa") { true } }, .connectionLost)
+        XCTAssertEqual(error { try connection.typePasswordAndReturn("aaaaaaaa", isLocked: { true }, isWanted: { true }) }, .connectionLost)
         XCTAssertFalse(connection.isAlive)
         connection.close()
     }

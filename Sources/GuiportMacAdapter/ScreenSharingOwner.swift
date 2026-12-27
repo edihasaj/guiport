@@ -21,7 +21,6 @@ public enum ScreenSharingOwner {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_uid == 0 else { return false }
-        if pid == 1 { return true }  // launchd owns the listening socket.
         var path = [CChar](repeating: 0, count: 4096)
         guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
         return String(cString: path).hasPrefix(trustedFolder)
@@ -57,6 +56,9 @@ public enum ScreenSharingOwner {
             guard proc_pidfdinfo(pid, entry.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size,
                   info.psi.soi_kind == Int32(SOCKINFO_TCP) else { continue }
             let tcp = info.psi.soi_proto.pri_tcp.tcpsi_ini
+            // This connection is IPv4 loopback, so its other end is too.
+            guard tcp.insi_vflag & UInt8(INI_IPV4) != 0,
+                  tcp.insi_laddr.ina_46.i46a_addr4.s_addr == inet_addr("127.0.0.1") else { continue }
             if UInt16(truncatingIfNeeded: tcp.insi_lport).byteSwapped == localPort,
                UInt16(truncatingIfNeeded: tcp.insi_fport).byteSwapped == remotePort { return true }
         }

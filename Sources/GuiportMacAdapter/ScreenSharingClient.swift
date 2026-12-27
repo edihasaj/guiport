@@ -170,18 +170,26 @@ final class ScreenSharingConnection: UnlockConnection {
         Thread.sleep(forTimeInterval: 1.5)
     }
 
-    func typePasswordAndReturn(_ password: String, mayType: () -> Bool) throws {
+    func typePasswordAndReturn(_ password: String, isLocked: () -> Bool, isWanted: () -> Bool) throws {
         let plan = try RFBHandshake.keyPlan(for: password)
-        for steps in plan.characters { try press(steps, mayType: mayType) }
-        try press(plan.returnKey, mayType: mayType)
+        for (typed, steps) in (plan.characters + [plan.returnKey]).enumerated() {
+            guard isWanted() else {
+                for _ in 0..<typed {
+                    try press([.init(key: RFBHandshake.backspaceKey, down: true, delayAfter: 0.02),
+                               .init(key: RFBHandshake.backspaceKey, down: false, delayAfter: 0.03)], isLocked: isLocked)
+                }
+                throw UnlockError.cancelled
+            }
+            try press(steps, isLocked: isLocked)
+        }
     }
 
     /// Asks before every key goes down. Keys already down are always released,
     /// also when Return has just unlocked the Mac.
-    private func press(_ steps: [RFBHandshake.KeyStep], mayType: () -> Bool) throws {
+    private func press(_ steps: [RFBHandshake.KeyStep], isLocked: () -> Bool) throws {
         var held: [UInt32] = []
         for step in steps {
-            if step.down, !mayType() {
+            if step.down, !isLocked() {
                 for key in held.reversed() { try send(RFBHandshake.encodeKeyEvent(down: false, key: key)) }
                 throw UnlockError.notLocked
             }

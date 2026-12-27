@@ -14,6 +14,7 @@ public enum RFBHandshake {
     public static let rawEncoding: Int32 = 0
     public static let shiftKey: UInt32 = 0xFFE1
     public static let returnKey: UInt32 = 0xFF0D
+    public static let backspaceKey: UInt32 = 0xFF08
 
     // MARK: - Server version
 

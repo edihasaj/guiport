@@ -46,6 +46,11 @@ final class GuardUnlocker {
     }
 
     private func fail(code: String, message: String) {
+        // macOS locks when the helper disconnects. Ask as well, unless it was
+        // a person who unlocked the Mac.
+        if phase == .unlocking, !GuardSession.isLocked(), code != UnlockWire.Failure.notLocked.rawValue {
+            Thread.detachNewThread { GuardLocker.lockBlocking(maxAttempts: 20) }
+        }
         end()
         phase = .failed(code: code, message: message)
         FileHandle.standardError.write(Data("[guiport] unlock: \(code)\n".utf8))

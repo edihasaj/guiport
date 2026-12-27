@@ -6,6 +6,7 @@ public enum UnlockError: Error, Equatable, Sendable {
     case passwordRefused
     case unsupportedPassword
     case notLocked
+    case cancelled
     case connectionLost
     case protocolFailure(String)
 }
@@ -16,9 +17,10 @@ public protocol UnlockConnection: AnyObject {
     var isAlive: Bool { get }
     /// Wakes the lock screen without typing anything.
     func wake() throws
-    /// `mayType` is asked before every character; `false` stops typing and
-    /// throws `UnlockError.notLocked`.
-    func typePasswordAndReturn(_ password: String, mayType: () -> Bool) throws
+    /// Both are asked before every key. No longer locked: stops and throws
+    /// `UnlockError.notLocked`. No longer wanted: also takes back what it typed,
+    /// so the next password does not land behind it, and throws `.cancelled`.
+    func typePasswordAndReturn(_ password: String, isLocked: () -> Bool, isWanted: () -> Bool) throws
     func close()
 }
 

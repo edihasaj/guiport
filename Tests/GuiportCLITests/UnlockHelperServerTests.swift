@@ -35,10 +35,11 @@ private final class FakeMac: @unchecked Sendable, UnlockConnecting {
         init(mac: FakeMac) { self.mac = mac }
         var isAlive: Bool { mac.sync { mac._alive } }
         func wake() throws {}
-        func typePasswordAndReturn(_ password: String, mayType: () -> Bool) throws {
+        func typePasswordAndReturn(_ password: String, isLocked: () -> Bool, isWanted: () -> Bool) throws {
             for (index, character) in password.enumerated() {
                 if index == mac.unlockAfterCharacters { mac.locked = false }
-                guard mayType() else { throw UnlockError.notLocked }
+                guard isLocked() else { throw UnlockError.notLocked }
+                guard isWanted() else { throw UnlockError.cancelled }
                 mac.sync { mac._typed.append(character) }
             }
             if mac.unlocks { mac.locked = false }
@@ -135,6 +136,23 @@ final class UnlockHelperServerTests: XCTestCase {
         XCTAssertEqual(ask(connect(), .unlock)["code"] as? String, "unlock_disabled")
         waitForSessions()
         XCTAssertEqual(mac.connects, 2)
+    }
+
+    /// Leaving early must not hide a failed attempt from the count.
+    func testCountsFailuresOfClientsThatLeftAndRemembersThem() throws {
+        mac.unlocks = false
+        var client: UnlockSocket? = connect()
+        XCTAssertEqual(ask(client!, .unlock)["event"] as? String, "typed")
+        client = nil
+        waitForSessions()
+        XCTAssertEqual(try UnlockStorage.readConfig(root: root).failedUnlocks, 1)
+        mac.unlocks = true
+        client = connect()
+        _ = ask(client!, .unlock); _ = ask(client!, .guarded)
+        client = nil
+        waitForSessions()
+        XCTAssertNil(try UnlockStorage.readConfig(root: root).failedUnlocks, "a success starts over")
+        XCTAssertTrue(mac.locked)
     }
 
     func testStopsTypingOnceTheMacIsUnlocked() {
