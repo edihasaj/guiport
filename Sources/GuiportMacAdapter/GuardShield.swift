@@ -29,6 +29,11 @@ public enum GuardShieldRegistry {
 @MainActor
 final class GuardShield {
     private(set) var windows: [NSWindow] = []
+    /// macOS stops redrawing windows that are entirely behind a solid one, so apps
+    /// under the cover froze and 12 of 14 streams of them stalled. With this alpha
+    /// none did. It lets through 0.001 %, less than the smallest step between two
+    /// shades on any display, so nothing can be seen.
+    static let alpha: CGFloat = 0.99999
     private let text = "This Mac is locked for an agent. Touch any key to lock it fully."
 
     /// Cover every display. New covers go up before old ones come down, so a
@@ -37,6 +42,7 @@ final class GuardShield {
     func cover() -> Bool {
         let old = windows
         windows = NSScreen.screens.map(makeWindow)
+        for window in windows { window.orderFrontRegardless() }
         for window in old { window.orderOut(nil) }
         return !windows.isEmpty && windows.allSatisfy(\.isVisible)
     }
@@ -46,10 +52,11 @@ final class GuardShield {
         windows.removeAll()
     }
 
-    private func makeWindow(for screen: NSScreen) -> NSWindow {
+    func makeWindow(for screen: NSScreen) -> NSWindow {
         let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
-        w.isOpaque = true
+        w.isOpaque = false
+        w.alphaValue = Self.alpha
         w.backgroundColor = OverlayTheme.navy
         w.hasShadow = false
         w.ignoresMouseEvents = true
@@ -68,7 +75,6 @@ final class GuardShield {
         ])
         w.contentView = host
         w.setFrame(screen.frame, display: true)
-        w.orderFrontRegardless()
         return w
     }
 }
