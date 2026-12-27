@@ -22,6 +22,12 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
   (previously `find-text` misreported this as a Screen Recording problem).
 
 ### Fixed
+- `stream` keeps going when macOS drops its capture connection, which could
+  happen when another guiport process took a picture. It used to end with
+  "application connection being interrupted". It now connects again, with the
+  same frame count and time limit, and gives up after five losses in a row. A
+  stream that a person or macOS stopped on purpose, or that ends because the
+  Mac locked, stays ended.
 - Screenshots, text search and streams from several guiport processes at once no
   longer fail with `capture_timeout` or "user declined TCCs". macOS keeps one
   capture connection per app, so two guiport processes kept cancelling each
