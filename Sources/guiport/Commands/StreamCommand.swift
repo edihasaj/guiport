@@ -57,6 +57,10 @@ struct StreamCommand: AsyncParsableCommand {
     }
 
     func run() async throws {
+        #if canImport(GuiportMacAdapter)
+        // Unlocking takes about five seconds. `--seconds` counts streaming only.
+        try LockedGate.ensureUnlocked()
+        #endif
         let control = StreamControl(seconds: seconds, frames: frames)
         control.startWatchdog {
             // Native capture can be idle, blocked in file I/O, or waiting on a

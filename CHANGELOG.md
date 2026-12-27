@@ -30,6 +30,8 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
   capture service, which happened to two screenshots that started together right
   after an unlock. guiport's captures now take turns, and one that gets no
   answer fails with `capture_timeout` after ten seconds.
+- `stream --seconds` on a locked Mac starts counting after the unlock. A short
+  stream used to end before its first frame.
 - Typed text and clicks no longer pick up a modifier key that macOS believes is
   held, for example a Command key left down by Screen Sharing. Text was silently
   lost as shortcuts.
