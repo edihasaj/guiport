@@ -138,13 +138,13 @@ final class GuiSessionTests: XCTestCase {
 
     func testTheAgentStartsItsOwnInstalledApp() throws {
         let old = folder + "/Cellar/guiport/1.0.0/guiport.app/", new = folder + "/opt/guiport/guiport.app/"
-        XCTAssertEqual(GuiSession.program(for: ["stream"], own: old + AppPrograms.main), old + AppPrograms.main)
+        XCTAssertEqual(GuiSession.program(for: ["stream"], own: old + AppPrograms.main, recorder: { _ in nil }), old + AppPrograms.main)
         for file in [new + AppPrograms.main, new + AppPrograms.stream] {
             try FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             XCTAssertTrue(FileManager.default.createFile(atPath: file, contents: nil, attributes: [.posixPermissions: 0o755]))
         }
-        XCTAssertEqual(GuiSession.program(for: ["capture-helper"], own: old + AppPrograms.main), new + AppPrograms.main)
-        XCTAssertTrue(GuiSession.program(for: ["stream"], own: old + AppPrograms.main).hasSuffix("/opt/guiport/guiport.app/" + AppPrograms.stream))
+        XCTAssertEqual(GuiSession.program(for: ["capture-helper"], own: old + AppPrograms.main, recorder: { _ in nil }), new + AppPrograms.main)
+        XCTAssertTrue(GuiSession.program(for: ["stream"], own: old + AppPrograms.main, recorder: { _ in nil }).hasSuffix("/opt/guiport/guiport.app/" + AppPrograms.stream))
     }
 
     // MARK: - Both ends of a connection in this process
