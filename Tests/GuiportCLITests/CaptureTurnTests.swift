@@ -71,12 +71,32 @@ final class CaptureTurnTests: XCTestCase {
     func testAStreamReconnectsOnlyWhenTheConnectionWasDropped() throws {
         guard #available(macOS 15.0, *) else { throw XCTSkip("needs macOS 15") }
         func stream(_ code: SCStreamError.Code) -> Error { NSError(domain: SCStreamErrorDomain, code: code.rawValue) }
-        XCTAssertTrue(LiveCapture.isDroppedConnection(stream(.failedApplicationConnectionInterrupted)))
-        XCTAssertTrue(LiveCapture.isDroppedConnection(CaptureTurn.noAnswer(after: 10)))
-        XCTAssertFalse(LiveCapture.isDroppedConnection(stream(.userStopped)), "a person stopped it")
-        XCTAssertFalse(LiveCapture.isDroppedConnection(stream(.systemStoppedStream)))
-        XCTAssertFalse(LiveCapture.isDroppedConnection(GuiportError(code: "no_window", message: "")))
-        XCTAssertFalse(LiveCapture.isDroppedConnection(NSError(domain: "other", code: -3805)))
+        XCTAssertTrue(LiveCapture.isDroppedConnection(stream(.failedApplicationConnectionInterrupted), hasRun: false))
+        XCTAssertTrue(LiveCapture.isDroppedConnection(CaptureTurn.noAnswer(after: 10), hasRun: false))
+        XCTAssertTrue(LiveCapture.isDroppedConnection(stream(.userDeclined), hasRun: true))
+        XCTAssertFalse(LiveCapture.isDroppedConnection(stream(.userDeclined), hasRun: false), "no permission")
+        XCTAssertFalse(LiveCapture.isDroppedConnection(stream(.userStopped), hasRun: true), "a person stopped it")
+        XCTAssertFalse(LiveCapture.isDroppedConnection(stream(.systemStoppedStream), hasRun: true))
+        XCTAssertFalse(LiveCapture.isDroppedConnection(GuiportError(code: "no_window", message: ""), hasRun: true))
+        XCTAssertFalse(LiveCapture.isDroppedConnection(NSError(domain: "other", code: -3805), hasRun: true))
+    }
+
+    /// A late frame used to be able to replace the news that the stream ended.
+    func testNothingFollowsTheEndOfAStream() async throws {
+        guard #available(macOS 14.0, *) else { throw XCTSkip("needs macOS 14") }
+        func stream() -> SCStream { SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil) }
+        let receiver = FrameReceiver(), old = stream(), new = stream()
+        let lost = NSError(domain: SCStreamErrorDomain, code: -3805)
+        receiver.follow(old)
+        receiver.stream(new, didStopWithError: lost)
+        XCTAssertTrue(receiver.isFollowing(old), "news of another stream does not count")
+        receiver.stream(old, didStopWithError: lost)
+        XCTAssertFalse(receiver.isFollowing(old), "later frames are ignored")
+        receiver.finish()
+        var ended: [SCStream] = []
+        for await case .ended(_, let stream) in receiver.events { ended.append(stream) }
+        XCTAssertEqual(ended.count, 1)
+        XCTAssertTrue(ended.first === old)
     }
 
     /// Otherwise an unattended Mac gets a System Settings window and the agent

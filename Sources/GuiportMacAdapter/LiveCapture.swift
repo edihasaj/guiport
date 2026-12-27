@@ -33,7 +33,7 @@ public enum LiveCapture {
         let receiver = FrameReceiver()
         // The monitor below ends the frames when the caller wants to stop.
         let isStopped: @Sendable () -> Bool = { receiver.isFinished || shouldStop(receiver.deliveredFrames) }
-        var policy = StreamReconnect()
+        var policy = StreamReconnect(), hasRun = false
         var connection: Connection?
         defer { if let stream = connection?.stream { Task { try? await stream.stopCapture() } } }
 
@@ -45,13 +45,18 @@ public enum LiveCapture {
             while !isStopped() {
                 if let loss {
                     // A locked Mac ends a stream for good. Never unlock it again here.
-                    guard isDroppedConnection(loss), !GuardSession.isLocked(),
+                    guard isDroppedConnection(loss, hasRun: hasRun), !GuardSession.isLocked(),
                           let delay = policy.delay(afterRunning: ran) else { throw loss }
-                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    let until = ProcessInfo.processInfo.systemUptime + delay
+                    while ProcessInfo.processInfo.systemUptime < until, !isStopped() {
+                        try await Task.sleep(nanoseconds: 50_000_000)
+                    }
+                    if isStopped() { return }
                 }
                 do {
                     connection = try await open(target: target, withOverlays: withOverlays, fps: fps,
                                                 receiver: receiver, isStopped: isStopped)
+                    hasRun = true
                     return
                 } catch { loss = error; ran = 0 }
             }
@@ -76,7 +81,7 @@ public enum LiveCapture {
             if shouldStop(sequence) { break }
             guard case .frame(let image, let capturedAt) = event else {
                 // Not for a stream that has been replaced meanwhile.
-                if case .ended(let error, let ended) = event, ended == connection.map({ ObjectIdentifier($0.stream) }) {
+                if case .ended(let error, let ended) = event, ended === connection?.stream {
                     try await connect(after: error)
                 }
                 continue
@@ -102,7 +107,7 @@ public enum LiveCapture {
             connection = nil
             // Another process may have taken the connection just now. All frames
             // are delivered, so that is no failure.
-            do { try await stream.stopCapture() } catch where isDroppedConnection(error) {}
+            do { try await stream.stopCapture() } catch where isDroppedConnection(error, hasRun: true) {}
         }
     }
 
@@ -135,10 +140,13 @@ public enum LiveCapture {
         try stream.addStreamOutput(receiver, type: .screen, sampleHandlerQueue: receiver.queue)
         receiver.follow(stream)
         do {
-            try await CaptureTurn.answered(unless: isStopped) { try await stream.startCapture() }
+            try await CaptureTurn.answered(unless: isStopped) {
+                try await stream.startCapture()
+                // Given up on meanwhile: it would hold the connection.
+                if !receiver.isFollowing(stream) { try? await stream.stopCapture() }
+            }
         } catch {
-            // It may still start later and would hold the connection.
-            Task { try? await stream.stopCapture() }
+            receiver.follow(nil)
             throw error
         }
         return Connection(stream: stream, scope: scope, since: ProcessInfo.processInfo.systemUptime)
@@ -146,13 +154,17 @@ public enum LiveCapture {
 
     /// macOS took the connection away or never answered. Not when a person or
     /// macOS stopped the stream on purpose (`userStopped`, `systemStoppedStream`).
-    static func isDroppedConnection(_ error: Error) -> Bool {
+    /// `hasRun`: the stream had permission before, so a refusal now is a
+    /// connection that was cancelled while it started.
+    static func isDroppedConnection(_ error: Error, hasRun: Bool) -> Bool {
         if let error = error as? GuiportError { return error.code == CaptureTurn.timeoutCode }
         let error = error as NSError
         guard error.domain == SCStreamErrorDomain, let code = SCStreamError.Code(rawValue: error.code) else { return false }
-        // Permission was checked before; a refusal now is a cancelled connection.
-        return [.failedApplicationConnectionInterrupted, .failedApplicationConnectionInvalid, .failedToStart, .userDeclined]
-            .contains(code)
+        switch code {
+        case .failedApplicationConnectionInterrupted, .failedApplicationConnectionInvalid: return true
+        case .failedToStart, .userDeclined: return hasRun
+        default: return false
+        }
     }
 
     private static func contentFilter(
@@ -215,14 +227,14 @@ public enum LiveCapture {
 /// async sequence, also across reconnects. Idle frames (nothing changed on screen) are skipped by
 /// ScreenCaptureKit, so the feed only carries real changes.
 @available(macOS 14.0, *)
-private final class FrameReceiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+final class FrameReceiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "guiport.live-capture")
     private let lock = NSLock()
     private var count = 0
     private var finished = false
-    /// Late calls from a stream that was replaced are ignored.
-    private var current: ObjectIdentifier?
-    enum Event { case frame(CGImage, Date), ended(Error, ObjectIdentifier) }
+    /// Late calls from a stream that ended or was replaced are ignored.
+    private var current: SCStream?
+    enum Event { case frame(CGImage, Date), ended(Error, SCStream) }
     let events: AsyncStream<Event>
     private let continuation: AsyncStream<Event>.Continuation
 
@@ -231,16 +243,26 @@ private final class FrameReceiver: NSObject, SCStreamOutput, SCStreamDelegate, @
         super.init()
     }
 
-    func follow(_ stream: SCStream) {
-        lock.lock()
-        current = ObjectIdentifier(stream)
-        lock.unlock()
-    }
-
-    private func isCurrent(_ stream: SCStream) -> Bool {
+    func follow(_ stream: SCStream?) {
         lock.lock()
         defer { lock.unlock() }
-        return current == ObjectIdentifier(stream)
+        current = stream
+    }
+
+    func isFollowing(_ stream: SCStream) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return current === stream
+    }
+
+    /// The buffer keeps only the newest event. Nothing may follow `ended`, or
+    /// the reader would wait forever.
+    private func send(_ event: Event, from stream: SCStream) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard current === stream else { return }
+        if case .ended = event { current = nil }
+        continuation.yield(event)
     }
 
     var isFinished: Bool {
@@ -270,7 +292,7 @@ private final class FrameReceiver: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         autoreleasepool {
-            guard type == .screen, isCurrent(stream), sampleBuffer.isValid,
+            guard type == .screen, isFollowing(stream), sampleBuffer.isValid,
                   let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
                     as? [[SCStreamFrameInfo: Any]],
                   let statusRaw = attachments.first?[.status] as? Int,
@@ -278,11 +300,11 @@ private final class FrameReceiver: NSObject, SCStreamOutput, SCStreamDelegate, @
                   let pixelBuffer = sampleBuffer.imageBuffer else { return }
             var image: CGImage?
             VTCreateCGImageFromCVPixelBuffer(pixelBuffer, options: nil, imageOut: &image)
-            if let image { continuation.yield(.frame(image, Date())) }
+            if let image { send(.frame(image, Date()), from: stream) }
         }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        if isCurrent(stream) { continuation.yield(.ended(error, ObjectIdentifier(stream))) }
+        send(.ended(error, stream), from: stream)
     }
 }
