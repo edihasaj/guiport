@@ -39,9 +39,15 @@ enum ScreenCapture {
     /// terminal's, so it reflects guiport's actual grant. Errors are swallowed.
     static func canCapture() -> Bool {
         if #available(macOS 14.0, *) {
-            return (try? captureDisplay(CGMainDisplayID(), scale: 0.02)) != nil
+            return isGranted { try captureDisplay(CGMainDisplayID(), scale: 0.02) }
         }
         return CGDisplayCreateImage(CGMainDisplayID()) != nil
+    }
+
+    /// macOS refuses at once when the permission is missing. No answer at all
+    /// says nothing about it; the real capture then reports `capture_timeout`.
+    static func isGranted(_ probe: () throws -> CGImage) -> Bool {
+        do { _ = try probe(); return true } catch { return (error as? GuiportError)?.code == CaptureTurn.timeoutCode }
     }
 
     /// Capture a full display by its `CGDirectDisplayID`.
@@ -116,7 +122,7 @@ enum ScreenCapture {
     ///
     /// macOS can drop the connection to its capture service without ever calling
     /// back. Without a limit the process then hangs, and blocks later captures.
-    static func runBlocking<T>(timeout: TimeInterval = 10, _ operation: @Sendable @escaping () async throws -> T) throws -> T {
+    static func runBlocking<T>(timeout: TimeInterval = CaptureTurn.answerLimit, _ operation: @Sendable @escaping () async throws -> T) throws -> T {
         let semaphore = DispatchSemaphore(value: 0)
         let box = ResultBox<T>()
         Task.detached(priority: .userInitiated) {
@@ -125,8 +131,7 @@ enum ScreenCapture {
             semaphore.signal()
         }
         guard semaphore.wait(timeout: .now() + timeout) == .success else {
-            throw GuiportError(code: "capture_timeout", message: "macOS did not deliver the picture within \(Int(timeout)) seconds",
-                               hint: "Run the command again.")
+            throw CaptureTurn.noAnswer(after: timeout)
         }
         switch box.value {
         case .success(let v): return v

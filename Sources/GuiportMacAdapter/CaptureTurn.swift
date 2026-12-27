@@ -34,5 +34,42 @@ final class CaptureTurn {
         defer { turn.end() }
         return try work()
     }
+
+    // MARK: - No answer
+
+    static let answerLimit: TimeInterval = 10
+    static let timeoutCode = "capture_timeout"
+    static func noAnswer(after limit: TimeInterval) -> GuiportError {
+        GuiportError(code: timeoutCode, message: "macOS did not answer the screen capture within \(Int(limit)) seconds",
+                     hint: "Run the command again.")
+    }
+
+    /// Fails when `work` takes longer than `limit`. Not a task group: that would
+    /// wait for a call that never returns.
+    static func answered<T>(within limit: TimeInterval = answerLimit, _ work: @escaping () async throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            let answer = FirstAnswer(continuation)
+            let work = UncheckedWork(run: work)
+            Task.detached {
+                do { answer.give(.success(try await work.run())) } catch { answer.give(.failure(error)) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + limit) { answer.give(.failure(noAnswer(after: limit))) }
+        }
+    }
+
+    private struct UncheckedWork<T>: @unchecked Sendable { let run: () async throws -> T }
+
+    private final class FirstAnswer<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<T, Error>?
+        init(_ continuation: CheckedContinuation<T, Error>) { self.continuation = continuation }
+        func give(_ result: Result<T, Error>) {
+            lock.lock()
+            let waiting = continuation
+            continuation = nil
+            lock.unlock()
+            waiting?.resume(with: result)
+        }
+    }
 }
 #endif

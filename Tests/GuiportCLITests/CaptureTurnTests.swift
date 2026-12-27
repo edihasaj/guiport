@@ -38,5 +38,24 @@ final class CaptureTurnTests: XCTestCase {
             XCTAssertEqual(($0 as? GuiportError)?.code, "capture_timeout")
         }
     }
+
+    func testAStreamThatMacOSNeverAnswersFails() async throws {
+        let value = try await CaptureTurn.answered(within: 5) { 7 }
+        XCTAssertEqual(value, 7)
+        do {
+            // Never resumed, like a dropped connection: cancelling does not end it.
+            try await CaptureTurn.answered(within: 0.2) {
+                _ = await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
+            }
+            XCTFail("expected a timeout")
+        } catch { XCTAssertEqual((error as? GuiportError)?.code, "capture_timeout") }
+    }
+
+    /// Otherwise an unattended Mac gets a System Settings window and the agent
+    /// a wrong error.
+    func testNoAnswerIsNotAMissingPermission() {
+        XCTAssertTrue(ScreenCapture.isGranted { throw CaptureTurn.noAnswer(after: 10) })
+        XCTAssertFalse(ScreenCapture.isGranted { throw GuiportError(code: "capture_failed", message: "denied") })
+    }
 }
 #endif
