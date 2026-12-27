@@ -106,6 +106,37 @@ final class CaptureTurnTests: XCTestCase {
         XCTAssertFalse(ScreenCapture.isGranted { throw GuiportError(code: "capture_failed", message: "denied") })
     }
 
+    // MARK: - Streams next to screenshots
+
+    /// From the same path, a stream and a screenshot cancelled each other's
+    /// connection thousands of times a second.
+    func testStreamsAndScreenshotsRunFromDifferentPrograms() throws {
+        let folder = (path as NSString).deletingLastPathComponent
+        let app = folder + "/guiport.app/", main = app + AppPrograms.main, stream = app + AppPrograms.stream
+        for file in [main, stream] {
+            try FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            XCTAssertTrue(FileManager.default.createFile(atPath: file, contents: nil, attributes: [.posixPermissions: 0o755]))
+        }
+        let link = folder + "/guiport"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: main)
+        let real = try XCTUnwrap(realpath(folder, nil).map { String(cString: $0) })
+        XCTAssertEqual(AppPrograms.forStreams(from: link), real + "/guiport.app/" + AppPrograms.stream, "through Homebrew's link")
+        XCTAssertNil(AppPrograms.forStreams(from: stream), "already there")
+        XCTAssertEqual(CaptureHelper.program(at: stream), main)
+        XCTAssertEqual(CaptureHelper.program(at: main), main)
+        try FileManager.default.removeItem(atPath: stream)
+        XCTAssertNil(AppPrograms.forStreams(from: main), "a build without the second copy")
+    }
+
+    func testOnlyOneStreamHoldsTheLiveConnection() {
+        try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        var first = StreamSlot(path: path)
+        XCTAssertNotNil(first)
+        XCTAssertNil(StreamSlot(path: path))
+        first = nil
+        XCTAssertNotNil(StreamSlot(path: path))
+    }
+
     // MARK: - Helper process
 
     func testAPictureSurvivesTheWayFromTheHelper() throws {

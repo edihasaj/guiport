@@ -33,7 +33,8 @@ public enum Responsibility {
         guard let sub = arguments.dropFirst().first(where: { !$0.hasPrefix("-") }),
               screenCaptureCommands.contains(sub) else { return }
 
-        guard let exePath = Bundle.main.executablePath else { return }
+        guard let ownPath = Bundle.main.executablePath else { return }
+        let exePath = sub == "stream" ? AppPrograms.forStreams(from: ownPath) ?? ownPath : ownPath
 
         // stdio inherited by default (no file actions) → transparent passthrough.
         var pid: pid_t = 0

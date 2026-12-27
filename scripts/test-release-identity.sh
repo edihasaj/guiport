@@ -158,6 +158,12 @@ signed_out="$WORK/out/signed.app"
   --version 1.2.3
 ASC_KEY_ID=fixture ASC_ISSUER_ID=fixture ASC_KEY_P8=fixture \
   "$ROOT/scripts/ci-notarize.sh" --app "$signed_out" --zip "$WORK/out/notary.zip"
+signed="$(grep 'codesign --force' "$LOG" | sed 's/.* //')"
+[ "$signed" = "$signed_out/Contents/Helpers/guiport-stream.app
+$signed_out" ] || fail "the streaming copy must be signed before the app: $signed"
+[ -x "$signed_out/Contents/Helpers/guiport-stream.app/Contents/MacOS/guiport" ] ||
+  fail "missing the streaming copy"
+pass "the streaming copy is signed first"
 sign_line="$(grep -n 'codesign --force' "$LOG" | head -1 | cut -d: -f1)"
 submit_line="$(grep -n 'xcrun notarytool submit' "$LOG" | head -1 | cut -d: -f1)"
 staple_line="$(grep -n 'xcrun stapler staple' "$LOG" | head -1 | cut -d: -f1)"

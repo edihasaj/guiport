@@ -53,7 +53,7 @@ public enum CaptureHelper {
     /// This program, or the installed one when Homebrew has replaced and removed
     /// the version that a running `serve` was started from. `nil` for tests.
     static func program(at path: String?) -> String? {
-        guard let path, (path as NSString).lastPathComponent == "guiport" else { return nil }
+        guard let path = path.map(AppPrograms.forScreenshots), (path as NSString).lastPathComponent == "guiport" else { return nil }
         return [path, installed(insteadOf: path)].compactMap { $0 }.first { access($0, X_OK) == 0 }
     }
 

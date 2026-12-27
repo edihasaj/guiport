@@ -107,7 +107,10 @@ Both the release workflow and the local `scripts/install-macos-app.sh` assemble 
 bundle through `scripts/make-app-bundle.sh`, so the packaged and hand-built apps
 share one layout: `Contents/MacOS/guiport`, `Contents/Resources/guiport.icns`, and
 a `Contents/Info.plist` stamped (from `Resources/Info.plist`) with
-`com.edihasaj.guiport` + the release version. It requires an explicit
+`com.edihasaj.guiport` + the release version. `Contents/Helpers/guiport-stream.app`
+is a second copy with the same identity, signed first. `guiport stream` runs from
+it, because macOS keeps one screen capture connection per program path and a
+stream would otherwise cancel screenshots, and they the stream. It requires an explicit
 `Developer ID Application: …` identity, signs with hardened runtime and a
 timestamp, and refuses an existing output destination. It does not ad-hoc sign.
 
