@@ -24,8 +24,9 @@ enum LockedGate {
         } else if locked {
             guard SessionBridge.isDaemonRunning() else { throw GuiportError.screenLocked() }
             _ = try UnlockSession.start(maxMinutes: GuardConfig.maxMaxMinutes, automatic: true)
-        } else {
-            UnlockSession.noteActivity()
+        } else if UnlockSession.noteActivity()?["unlock"] as? String == "unlocking" {
+            // Unlocked a moment ago for another command: wait for the cover.
+            _ = try UnlockSession.start(maxMinutes: GuardConfig.maxMaxMinutes, automatic: true)
         }
     }
 }
@@ -38,6 +39,8 @@ public enum UnlockSession {
     /// Returns the guard status once the Mac is unlocked and covered.
     public static func start(maxMinutes: Int, automatic: Bool) throws -> [String: Any] {
         var reply = try SessionBridge.sendReturning(["op": "guard_start", "maxMinutes": maxMinutes, "unlock": true, "automatic": automatic])
+        // A person has unlocked it since this command looked.
+        if automatic, reply["locked"] as? Bool == false, reply["unlock"] as? String != "unlocking" { return reply }
         // The daemon gives up by itself before this does.
         let deadline = Date().addingTimeInterval(45)
         while reply["unlock"] as? String == "unlocking", Date() < deadline {
@@ -45,8 +48,7 @@ public enum UnlockSession {
             reply = try SessionBridge.sendReturning(["op": "guard_status"])
         }
         SessionBridge.forgetGuardState()
-        // Automatic: a person may have unlocked it in the meantime.
-        if reply["guarded"] as? Bool == true || (automatic && reply["locked"] as? Bool == false) { return reply }
+        if reply["guarded"] as? Bool == true { return reply }
         throw GuiportError(code: (reply["unlock_code"] ?? reply["code"]) as? String ?? "unlock_failed",
                            message: (reply["unlock_error"] ?? reply["error"]) as? String ?? "the Mac could not be unlocked")
     }
@@ -55,14 +57,15 @@ public enum UnlockSession {
     nonisolated(unsafe) private static var notedAt: TimeInterval = -.infinity
 
     /// Keeps an automatic session open; at most one message every 5 seconds.
-    static func noteActivity() {
+    @discardableResult
+    static func noteActivity() -> [String: Any]? {
         let now = ProcessInfo.processInfo.systemUptime
         let due = lock.withLock { () -> Bool in
             guard now - notedAt >= 5 else { return false }
             notedAt = now
             return true
         }
-        if due { _ = try? SessionBridge.sendReturning(["op": "guard_activity"]) }
+        return due ? try? SessionBridge.sendReturning(["op": "guard_activity"]) : nil
     }
 }
 

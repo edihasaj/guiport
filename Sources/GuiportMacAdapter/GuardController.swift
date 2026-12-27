@@ -62,14 +62,14 @@ final class GuardController {
             if op["unlock"] as? Bool == true, GuardSession.isLocked() { return unlock(maxMinutes: minutes, automatic: automatic) }
             // Another command has just opened the session, or a person has.
             return automatic ? status() : start(maxMinutes: minutes)
-        case "guard_activity": noteActivity(); return ["ok": true]
+        case "guard_activity": noteActivity(); return status()
         case "guard_stop": return stop(keepUnlocked: (op["keepUnlocked"] as? Bool) ?? false)
         case "guard_status": return status()
         default: return ["ok": false, "code": "guard_unknown_op", "error": "unknown guard op"]
         }
     }
 
-    func noteActivity() { send(.activity) }
+    func noteActivity() { if machine.state == .guarded { send(.activity) } }
 
     private func status() -> [String: Any] {
         var out: [String: Any] = ["ok": true, "guarded": machine.state == .guarded,
@@ -103,9 +103,10 @@ final class GuardController {
         guard (try? GuardConfig(maxMinutes: maxMinutes)) != nil else {
             return ["ok": false, "code": "guard_bad_max_minutes", "error": "--max-minutes must be between 1 and \(GuardConfig.maxMaxMinutes)"]
         }
+        if let failure = unlocker.begin() { return ["ok": false, "code": failure.rawValue, "error": failure.message] }
+        // Only now: a refused request must not change the unlock in progress.
         self.maxMinutes = maxMinutes
         self.automatic = automatic
-        if let failure = unlocker.begin() { return ["ok": false, "code": failure.rawValue, "error": failure.message] }
         return status()
     }
 
@@ -177,7 +178,9 @@ final class GuardController {
             case .reject: break
             }
         }
-        if !isActive { unlocker.end() }
+        // Not while unlocking: the guard is idle then, and letting go would
+        // unlock the Mac without a cover.
+        if !isActive, unlocker.phase == .holding { unlocker.end() }
         if !isActive, exitWhenReleased { exit(0) }
     }
 

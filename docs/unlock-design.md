@@ -82,7 +82,7 @@ meanwhile share that unlock.
 
 | Path | Owner, mode |
 | --- | --- |
-| `/Library/PrivilegedHelperTools/com.guiport.unlock-helper.app` | root:wheel 0755, files 0644 |
+| `/Library/PrivilegedHelperTools/com.guiport.unlock-helper.app` | root:wheel; program 0755, other files 0644 |
 | `/Library/LaunchDaemons/com.guiport.unlock-helper.plist` | root:wheel 0644 |
 | `/Library/Application Support/guiport-unlock/` | root:wheel 0700 |
 | `.../config.json` (uid, user name, enabled, version) | root:wheel 0600 |
@@ -144,5 +144,6 @@ public protocol UnlockConnecting {
   without a cover. The helper cannot tell.
 - If a person unlocks with Touch ID or a watch in the second the helper types, a
   key or two can reach an app before macOS reports the unlock.
+- The pause after a person's input is forgotten when the daemon restarts.
 - Setup installs the program it was started as. It cannot know whether another
   program replaced guiport before `sudo` ran.

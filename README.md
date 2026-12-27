@@ -406,8 +406,8 @@ From then on, any screen command (`click`, `type`, `screenshot`, ...) on the
 locked Mac unlocks and covers it first, which adds about five seconds. The Mac
 locks again after five minutes without a command, when somebody touches it, or
 with `guiport guard stop`. `guiport guard start --unlock` opens it for a fixed
-time instead. After a person touches the Mac, agents wait two minutes before
-they can unlock it.
+time instead. After somebody touches the covered Mac, or types or clicks at its
+lock screen, agents wait two minutes before they can unlock it.
 
 Over SSH, macOS may ask on that Mac whether `sshd-session` may record the screen.
 Answer it once: while the dialog is in front, no other app can come forward.

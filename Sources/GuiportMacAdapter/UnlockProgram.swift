@@ -15,11 +15,16 @@ public enum UnlockProgram {
     public static func install(from source: URL, root: UnlockRoot, isRunningProgram: (URL) -> Bool = isRunningProgram) throws {
         try remove(root: root)
         do {
-            for file in try files(of: source) {
-                let mode: mode_t = file.executable ? 0o755 : 0o644
-                try UnlockStorage.writeSecure(root.helperApp.appendingPathComponent(file.path), data: read(file.source), mode: mode, root: root.root)
+            let files = try files(of: source)
+            // Private until checked: a swapped folder in the source could make
+            // root copy a file that the user may not read.
+            for file in files {
+                try UnlockStorage.writeSecure(root.helperApp.appendingPathComponent(file.path), data: read(file.source), mode: 0o600, root: root.root)
             }
             guard isRunningProgram(root.helperBinary) else { throw UnlockStorageError.notThisProgram }
+            for file in files where chmod(root.helperApp.appendingPathComponent(file.path).path, file.executable ? 0o755 : 0o644) != 0 {
+                throw UnlockStorageError.io("chmod \(file.path): \(errno)")
+            }
         } catch {
             try? remove(root: root)
             throw error

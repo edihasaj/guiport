@@ -71,7 +71,10 @@ final class UnlockCommandTests: XCTestCase {
         let installed = root.helperApp.appendingPathComponent("Contents")
         XCTAssertThrowsError(try UnlockProgram.install(from: program, root: root), "it is not the running program")
         XCTAssertFalse(files.fileExists(atPath: root.helperApp.path))
-        try UnlockProgram.install(from: program, root: root) { _ in true }
+        try UnlockProgram.install(from: program, root: root) { copy in
+            XCTAssertEqual(try? self.mode(copy), 0o600, "nobody else reads an unchecked copy")
+            return true
+        }
         XCTAssertEqual(try files.subpathsOfDirectory(atPath: installed.path).sorted(), try files.subpathsOfDirectory(atPath: contents.path).sorted())
         XCTAssertEqual(try mode(root.helperBinary), 0o755)
         XCTAssertEqual(try mode(installed.appendingPathComponent("Info.plist")), 0o644)
