@@ -32,17 +32,38 @@ final class RecordingAppTests: XCTestCase {
         let own = try install("0.2.2", "same")
         XCTAssertEqual(program(for: own), fixed)
         var checks = 0
-        XCTAssertEqual(RecordingApp.program(for: own, folder: folder) { _ in checks += 1; return true }, fixed)
-        XCTAssertEqual(RecordingApp.program(for: fixed, folder: folder) { _ in checks += 1; return true }, fixed, "from there itself")
+        XCTAssertEqual(RecordingApp.program(for: own, folder: folder) { _, _ in checks += 1; return true }, fixed)
+        XCTAssertEqual(RecordingApp.program(for: fixed, folder: folder) { _, _ in checks += 1; return true }, fixed, "from there itself")
         XCTAssertEqual(checks, 0)
     }
 
-    /// A `serve` from before the update may still run.
-    func testAnOlderGuiportUsesTheNewerCopy() throws {
-        let old = try install("0.2.9", "old")
-        XCTAssertEqual(program(for: try install("0.3.0", "new")), fixed)
+    /// A `serve` from before the update may still run, and an update may turn
+    /// out bad. Either way the installed version counts.
+    func testTheCopyFollowsWhatHomebrewHasInstalled() throws {
+        let old = try install("0.2.9", "old", in: "Cellar/guiport/0.2.9"), new = try install("0.3.0", "new", in: "Cellar/guiport/0.3.0")
+        try link("0.3.0")
         XCTAssertEqual(program(for: old), fixed)
         XCTAssertEqual(try text(fixed), "new")
+        try link("0.2.9")
+        XCTAssertEqual(program(for: new), fixed)
+        XCTAssertEqual(try text(fixed), "old", "back to the older version")
+    }
+
+    func testADamagedCopyIsReplaced() throws {
+        let own = try install("0.2.2", "good")
+        XCTAssertEqual(program(for: own), fixed)
+        try FileManager.default.removeItem(atPath: fixed)
+        XCTAssertEqual(program(for: own), fixed)
+        XCTAssertEqual(try text(fixed), "good")
+    }
+
+    /// A process that hangs during the copy must not stop every capture.
+    func testAStuckCopyIsNotWaitedForForever() throws {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let lock = open(folder + "/lock", O_CREAT | O_RDWR, 0o600)
+        defer { close(lock) }
+        XCTAssertEqual(flock(lock, LOCK_EX), 0)
+        XCTAssertNil(RecordingApp.program(for: try install("0.2.2", "x"), folder: folder, patience: 0.2) { _, _ in true })
     }
 
     func testANewBuildOfTheSameVersionReplacesTheCopy() throws {
@@ -55,6 +76,7 @@ final class RecordingAppTests: XCTestCase {
         XCTAssertEqual(program(for: try install("0.2.2", "good")), fixed)
         let bad = try install("0.2.3", "bad")
         XCTAssertNil(RecordingApp.program(for: bad, folder: folder), "not signed by guiport's developer")
+        XCTAssertNil(RecordingApp.program(for: bad, folder: folder) { _, thorough in !thorough }, "damaged")
         XCTAssertEqual(try text(fixed), "good")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder).sorted(), ["guiport.app", "lock"])
         XCTAssertNil(program(for: root + "/build/debug/guiport"), "a bare build records from where it is")
@@ -73,8 +95,15 @@ final class RecordingAppTests: XCTestCase {
         func add(_ value: String?) { lock.withLock { all.append(value) } }
     }
 
-    private func program(for own: String) -> String? { RecordingApp.program(for: own, folder: folder) { _ in true } }
+    private func program(for own: String) -> String? { RecordingApp.program(for: own, folder: folder) { _, _ in true } }
     private func text(_ path: String) throws -> String { try String(contentsOfFile: path, encoding: .utf8) }
+
+    private func link(_ version: String) throws {
+        let opt = root + "/opt/guiport"
+        try FileManager.default.createDirectory(atPath: root + "/opt", withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(atPath: opt)
+        try FileManager.default.createSymbolicLink(atPath: opt, withDestinationPath: "../Cellar/guiport/" + version)
+    }
 
     private func install(_ version: String, _ content: String, in place: String? = nil) throws -> String {
         let app = root + "/\(place ?? version)/guiport.app/"

@@ -18,72 +18,75 @@ enum RecordingApp {
     /// The program to record with instead of `own`, brought up to date first.
     /// `nil` for a build that is not the signed app, or when there is no copy:
     /// recording from `own` still works, macOS then may ask.
-    static func program(for own: String, folder: String = folder, isGenuine: (String) -> Bool = isGenuine) -> String? {
-        guard ProcessInfo.processInfo.environment["GUIPORT_RECORD_IN_PLACE"] != "1" else { return nil }
+    static func program(for own: String, folder: String = folder, patience: TimeInterval = 5,
+                        isGenuine: (_ app: String, _ thorough: Bool) -> Bool = { isGenuine($0, thorough: $1) }) -> String? {
         let app = folder + "/guiport.app", program = app + "/" + AppPrograms.main
-        guard let real = realpath(own, nil) else { return nil }
-        defer { free(real) }
-        let own = String(cString: real)
-        guard own.hasSuffix("/guiport.app/" + AppPrograms.main) else { return nil }
-        if let there = realpath(program, nil) {
-            defer { free(there) }
-            if own == String(cString: there) { return program }
-        }
-        let source = String(own.dropLast(AppPrograms.main.count + 1))
-        if !isCurrent(app, source) {
-            guard replace(app, with: source, in: folder, isGenuine: isGenuine) else { return nil }
-        }
+        guard let own = real(own), own.hasSuffix("/guiport.app/" + AppPrograms.main) else { return nil }
+        if own == real(program) { return program }
+        // The copy follows what is installed, also back to an older version. A
+        // `serve` from before an update must not put its own version back.
+        let installed = CaptureHelper.installed(insteadOf: own).flatMap(real) ?? own
+        let source = String(installed.dropLast(AppPrograms.main.count + 1))
+        guard isCopy(app, of: source) || replace(app, with: source, in: folder, patience: patience, isGenuine: isGenuine)
+        else { return nil }
         return access(program, X_OK) == 0 ? program : nil
     }
 
-    /// Whether the copy is as new as `source`. An older guiport that still runs
-    /// uses the newer copy instead of putting its own back.
-    static func isCurrent(_ app: String, _ source: String) -> Bool {
-        guard let copy = version(of: app), let new = version(of: source) else { return false }
-        if copy != new { return new.lexicographicallyPrecedes(copy) }
-        // The same version, built again.
-        return stamp(of: app) == stamp(of: source)
+    private static func real(_ path: String) -> String? {
+        guard let real = realpath(path, nil) else { return nil }
+        defer { free(real) }
+        return String(cString: real)
     }
 
-    private static func version(of app: String) -> [Int]? {
-        let info = NSDictionary(contentsOfFile: app + "/Contents/Info.plist")
-        guard let text = info?["CFBundleVersion"] as? String else { return nil }
-        let parts = text.split(separator: ".").map { Int($0) }
-        return parts.contains(nil) || parts.isEmpty ? nil : parts.compactMap { $0 }
+    /// The same version, and programs of the same size and date, which copying keeps.
+    private static func isCopy(_ app: String, of source: String) -> Bool {
+        guard let copy = stamp(of: app), let new = stamp(of: source) else { return false }
+        return copy == new && FileManager.default.contentsEqual(atPath: app + "/Contents/Info.plist",
+                                                                andPath: source + "/Contents/Info.plist")
     }
 
     private static func stamp(of app: String) -> [Int]? {
-        var info = stat()
-        guard stat(app + "/" + AppPrograms.main, &info) == 0 else { return nil }
-        return [Int(info.st_size), info.st_mtimespec.tv_sec]
+        let stamps = [AppPrograms.main, AppPrograms.stream].map { path -> [Int]? in
+            var info = stat()
+            guard stat(app + "/" + path, &info) == 0 else { return nil }
+            return [Int(info.st_size), info.st_mtimespec.tv_sec]
+        }
+        return stamps.contains(nil) ? nil : stamps.compactMap { $0 }.flatMap { $0 }
     }
 
     /// Never leaves a half copy in place, and only puts a genuine guiport there.
-    private static func replace(_ app: String, with source: String, in folder: String, isGenuine: (String) -> Bool) -> Bool {
+    private static func replace(_ app: String, with source: String, in folder: String, patience: TimeInterval,
+                                isGenuine: (String, Bool) -> Bool) -> Bool {
+        // Quick, for builds signed by somebody else: they come here every time.
+        guard isGenuine(source, false) else { return false }
         let files = FileManager.default
         try? files.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let lock = open(folder + "/lock", O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard lock >= 0 else { return false }
         defer { close(lock) }
-        while flock(lock, LOCK_EX) != 0 { guard errno == EINTR else { return false } }
+        let end = Date().addingTimeInterval(patience)
+        while flock(lock, LOCK_EX | LOCK_NB) != 0 {
+            guard Date() < end else { return false }
+            usleep(20_000)
+        }
         // Another process may just have done it.
-        if isCurrent(app, source) { return true }
+        if isCopy(app, of: source) { return true }
 
         // Nobody else writes here while the lock is held, so this is left over.
         let new = folder + "/new.app"
         try? files.removeItem(atPath: new)
         defer { try? files.removeItem(atPath: new) }
-        guard (try? files.copyItem(atPath: source, toPath: new)) != nil, isGenuine(new) else { return false }
+        guard (try? files.copyItem(atPath: source, toPath: new)) != nil, isGenuine(new, true) else { return false }
         // Swapping keeps a program in place at every moment.
         return renamex_np(new, app, UInt32(RENAME_SWAP)) == 0 || rename(new, app) == 0
     }
 
-    /// Intact, and signed by guiport's developer.
-    static func isGenuine(_ app: String) -> Bool {
+    /// Signed by guiport's developer. `thorough`: and every file is intact.
+    static func isGenuine(_ app: String, thorough: Bool) -> Bool {
         var code: SecStaticCode?, rule: SecRequirement?
-        let strict = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
+        let flags = thorough ? kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode : kSecCSBasicValidateOnly
         guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: app) as CFURL, [], &code) == errSecSuccess, let code,
               SecRequirementCreateWithString(requirement as CFString, [], &rule) == errSecSuccess else { return false }
-        return SecStaticCodeCheckValidity(code, strict, rule) == errSecSuccess
+        return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: flags), rule) == errSecSuccess
     }
 }
