@@ -50,11 +50,18 @@ public enum CaptureHelper {
         }
     }
 
-    /// `nil` when this program cannot be started again: tests, or a `serve` whose
-    /// version Homebrew has removed since.
+    /// This program, or the installed one when Homebrew has replaced and removed
+    /// the version that a running `serve` was started from. `nil` for tests.
     static func program(at path: String?) -> String? {
-        guard let path, (path as NSString).lastPathComponent == "guiport", access(path, X_OK) == 0 else { return nil }
-        return path
+        guard let path, (path as NSString).lastPathComponent == "guiport" else { return nil }
+        return [path, installed(insteadOf: path)].compactMap { $0 }.first { access($0, X_OK) == 0 }
+    }
+
+    /// `<prefix>/Cellar/guiport/<version>/…` → `<prefix>/opt/guiport/…`
+    static func installed(insteadOf path: String) -> String? {
+        let parts = path.split(separator: "/")
+        guard let cellar = parts.firstIndex(of: "Cellar"), parts.count > cellar + 3 else { return nil }
+        return "/" + (parts[..<cellar] + ["opt", parts[cellar + 1]] + parts[(cellar + 3)...]).joined(separator: "/")
     }
 
     /// A live `stream` can still take the connection away. Another try gets it back.

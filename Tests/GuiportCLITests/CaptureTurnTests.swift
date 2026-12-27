@@ -98,7 +98,10 @@ final class CaptureTurnTests: XCTestCase {
 
     /// `brew upgrade` removes the version that a running `serve` was started from.
     func testARemovedProgramIsNotStarted() {
-        XCTAssertNil(CaptureHelper.program(at: "/opt/homebrew/Cellar/guiport/0.0.0/guiport"))
+        XCTAssertNil(CaptureHelper.program(at: "/nonexistent/Cellar/guiport/0.0.0/guiport"))
+        XCTAssertEqual(CaptureHelper.installed(insteadOf: "/opt/homebrew/Cellar/guiport/0.1.79/guiport.app/Contents/MacOS/guiport"),
+                       "/opt/homebrew/opt/guiport/guiport.app/Contents/MacOS/guiport")
+        XCTAssertNil(CaptureHelper.installed(insteadOf: "/Applications/guiport.app/Contents/MacOS/guiport"))
         XCTAssertNil(CaptureHelper.program(at: "/bin/sh"))
         XCTAssertThrowsError(try CaptureHelper.run("/nonexistent/guiport", [], limit: 1)) {
             XCTAssertEqual(($0 as? GuiportError)?.message, "could not start the capture helper: No such file or directory")
