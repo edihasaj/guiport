@@ -51,6 +51,8 @@ struct Guiport: AsyncParsableCommand {
             FsCommand.self,
             GuardCommand.self,
             GuardWatchdogCommand.self,
+            UnlockCommand.self,
+            UnlockHelperCommand.self,
         ],
         defaultSubcommand: nil
     )
