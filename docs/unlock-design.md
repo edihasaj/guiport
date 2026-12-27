@@ -40,8 +40,8 @@ the unlock and the cover, and the Mac locked 0.08 seconds after disconnecting.
   user's processes. Clients can ask for an unlock; no request returns it.
 - Type only while the Mac is locked. Check before every character, and stop if
   the Mac is not locked, so the password can never land in an app.
-- One attempt per request. A refused password turns unlocking off until setup
-  runs again. No retries.
+- One attempt per request. A refused password is deleted, and unlocking stays
+  off until setup runs again. No retries.
 - No `guarded` message within 3 seconds of the unlock: disconnect, which locks.
 - Refuse when another Screen Sharing viewer is connected, when the user is not
   the console user, or when the Mac is already unlocked.
@@ -49,6 +49,10 @@ the unlock and the cover, and the Mac locked 0.08 seconds after disconnecting.
   root can write. launchd must never run a binary a user can replace, such as
   the one in Homebrew's folder. Setup copies the binary and verifies the copy.
 - Every request and its outcome is logged without secrets.
+- Setup checks the password with the account database, not by signing in to
+  Screen Sharing: closing that connection would lock the Mac.
+- A Mac that guiport unlocked is always locked again, also with
+  `guard stop --keep-unlocked`.
 
 ## Files
 
@@ -59,7 +63,7 @@ the unlock and the cover, and the Mac locked 0.08 seconds after disconnecting.
 | `/Library/Application Support/guiport-unlock/` | root:wheel 0700 |
 | `.../config.json` (uid, user name, enabled, version) | root:wheel 0600 |
 | `.../credential` (password; excluded from Time Machine) | root:wheel 0600 |
-| `/var/run/guiport-unlock/helper.sock` | the configured user, 0600; directory root:wheel 0755 |
+| `/private/var/run/guiport-unlock/helper.sock` | the configured user, 0600; directory root:wheel 0755 |
 
 FileVault protects the credential when the Mac is off. A program with root
 rights can read it. That is the same limit as any password a Mac uses by itself.
@@ -85,10 +89,10 @@ Errors: `{"ok":false,"code":"...","error":"..."}` with codes `unlock_not_set_up`
 
 | Part | Files |
 | --- | --- |
-| Protocol, no I/O | `GuiportCore/RFBHandshake.swift`, `GuiportCore/ModPow.swift`, `GuiportCore/UnlockProtocol.swift` |
+| Protocol, no I/O | `GuiportCore/RFBHandshake.swift`, `GuiportCore/ModPow.swift`, `GuiportCore/UnlockProtocol.swift`, `GuiportCore/UnlockWire.swift` |
 | Loopback client | `GuiportMacAdapter/ScreenSharingClient.swift` |
-| Helper, storage, setup | `GuiportMacAdapter/UnlockHelper*.swift`, `guiport/Commands/UnlockCommand.swift` |
-| Arming the guard | `GuiportMacAdapter/GuardController.swift`, `GuardCommand.swift` |
+| Helper, storage, setup | `GuiportMacAdapter/UnlockHelperServer.swift`, `UnlockChecks.swift`, `UnlockStorage.swift`, `UnlockSocket.swift`, `UnlockInstaller.swift`, `guiport/Commands/UnlockCommand.swift` |
+| Cover at the unlock | `GuiportMacAdapter/GuardUnlocker.swift`, `GuiportMacAdapter/GuardController.swift`, `GuardCommand.swift` |
 
 The helper talks to the client through this protocol, so each can be built and
 tested alone:
