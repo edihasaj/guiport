@@ -12,6 +12,12 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
   `guiport doctor` now reports a `session` check, and `--app pid:<n>` resolves
   an app by process id. When several processes match a name equally well, the
   one with a matching `--window`, then one with any window, is preferred.
+- **Use a Mac while it is locked (macOS, off until set up).** After
+  `sudo guiport unlock setup`, screen commands unlock a locked Mac, cover it with
+  the guard and lock it again after five idle minutes, a touch, or
+  `guard stop`. `guiport guard start --unlock` does the same for a fixed time.
+  A root helper keeps the login password and types it through Screen Sharing on
+  the Mac itself; the login screen is not changed. See `docs/unlock-design.md`.
 - Screen commands fail fast with `screen_locked` when the session is locked
   (previously `find-text` misreported this as a Screen Recording problem).
 

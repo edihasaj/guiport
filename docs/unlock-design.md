@@ -59,6 +59,20 @@ the unlock and the cover, and the Mac locked 0.08 seconds after disconnecting.
 - A Mac that guiport unlocked is always locked again, also with
   `guard stop --keep-unlocked`.
 
+## Commands on a locked Mac
+
+`LockedGate.ensureUnlocked()` runs before every command that needs the screen.
+On a locked Mac with the helper's socket present it asks the daemon for an
+automatic session and waits until the cover is up. Commands that arrive
+meanwhile share that unlock.
+
+- An automatic session locks after 5 minutes without a command
+  (`GuardConfig.automaticIdle`). `guard start` turns it into a normal one.
+- After a person touched the Mac, unlocking is refused for 2 minutes
+  (`PersonPresence`, code `unlock_person_present`). Otherwise the next command
+  would open the Mac again under their hands. Key presses and clicks are read
+  from the hardware counters, which Screen Sharing input does not change.
+
 ## Files
 
 | Path | Owner, mode |
@@ -121,4 +135,5 @@ public protocol UnlockConnecting {
 - After a restart, somebody must log in once: FileVault and the login window
   come before any of this.
 - A sleeping Mac cannot be reached. Screen Sharing must be on.
-- Any process of the same user can ask for an unlock.
+- Any process of the same user can ask for an unlock, and can claim `guarded`
+  without a cover. The helper cannot tell.

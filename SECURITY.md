@@ -60,6 +60,28 @@ Limits, stated plainly:
 - Any process of the same user can run `guiport guard stop --keep-unlocked`.
 - macOS 13 captures cannot leave the shield out, so they show the cover.
 
+## Unlocking a locked Mac
+
+`sudo guiport unlock setup` is off by default and changes what a locked Mac
+protects. A root helper keeps the account's login password in
+`/Library/Application Support/guiport-unlock/`, readable by root only, and types
+it on the lock screen over a Screen Sharing connection from the Mac to itself.
+
+- **Any process of the configured user can unlock the Mac**, also one that talks
+  to the helper directly and never shows the cover. It cannot read the password.
+- Any program with root rights can read the password. FileVault protects it
+  while the Mac is off. Time Machine leaves the file out.
+- The screen is visible for about 0.1 seconds between the unlock and the cover.
+- The helper types only while macOS reports the Mac as locked, asks again before
+  every key, and signs in only to Apple's own Screen Sharing process.
+- A refused password is deleted. Two unlocks in a row that fail turn unlocking
+  off, so macOS does not block sign-in after repeated failures.
+- A Mac that guiport unlocked is locked again when the work ends, also with
+  `guard stop --keep-unlocked`, and when guiport or the helper dies.
+- Setup needs Screen Sharing, which other computers on the network can then
+  reach. Allow only the users who need it.
+- On a computer managed by a company, ask before setting this up.
+
 ## Hardening tips
 
 - Run replay tests against scratch user accounts or VMs when possible.

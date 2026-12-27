@@ -372,9 +372,9 @@ guiport guard stop                     # locks the session
 guiport guard stop --keep-unlocked     # tear the guard down without locking
 ```
 
-The guard lives in the Aqua input daemon. It refuses to start when the
-session is already locked, no daemon answers, or Accessibility is missing. It
-cannot unlock a locked Mac.
+The guard lives in the Aqua input daemon. It refuses to start when no daemon
+answers, Accessibility is missing, or the session is locked and unlocking is not
+set up (see below).
 If a protection cannot be set up, it refuses to start and changes nothing.
 Once running it fails closed: it locks on max time, a disabled event tap, an
 uncovered display, daemon signals, `guard stop`, or when the daemon dies or
@@ -384,6 +384,35 @@ OCR and streams still show the apps beneath the shield, and screen commands
 fail fast with `screen_locked` while the session is locked. `--app pid:<n>`
 picks an app by process id, which matters when two processes share one bundle
 id (e.g. two Chrome profiles). See [SECURITY.md](SECURITY.md) for the limits.
+
+Closing a Screen Sharing connection to the Mac also locks it, guard or not. That
+is macOS, so do not close it after starting a guard.
+
+### Use a Mac while it is locked
+
+macOS does not let programs drive apps behind the lock screen. guiport can
+unlock the Mac for the time an agent needs it, under the same cover, and lock it
+again. This is off until you set it up on that Mac, once:
+
+```sh
+# Needs: Screen Sharing on, and `guiport agent install` done.
+sudo guiport unlock setup    # asks for the login password of this account
+guiport unlock status        # {"enabled":true,"set_up":true,...}
+sudo guiport unlock off      # or: on
+sudo guiport unlock remove   # deletes the saved password and the helper
+```
+
+From then on, any screen command (`click`, `type`, `screenshot`, ...) on the
+locked Mac unlocks and covers it first, which adds about five seconds. The Mac
+locks again after five minutes without a command, when somebody touches it, or
+with `guiport guard stop`. `guiport guard start --unlock` opens it for a fixed
+time instead. After a person touches the Mac, agents wait two minutes before
+they can unlock it.
+
+The password stays on that Mac in a file only root can read. After a restart
+somebody has to log in once. Passwords need 1 to 63 characters from the US
+keyboard. [SECURITY.md](SECURITY.md) explains the risks and
+[docs/unlock-design.md](docs/unlock-design.md) how it works.
 
 ## Architecture
 
