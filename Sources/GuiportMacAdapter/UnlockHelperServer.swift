@@ -26,6 +26,7 @@ public final class UnlockHelperServer: @unchecked Sendable {
     private let log = Logger(subsystem: UnlockHelperPlist.label, category: "unlock")
     private let stateLock = NSLock()
     private var active = false
+    private var failedUnlocks = 0
 
     public init(root: UnlockRoot = UnlockRoot(), checks: UnlockChecks = .real, connector: UnlockConnecting,
                 timing: Timing = Timing()) {
@@ -128,6 +129,10 @@ public final class UnlockHelperServer: @unchecked Sendable {
         reply(client, .typed)
         guard let opened = connection, waitForUnlock(uid: config.uid, client: client, connection: opened) else {
             log.error("the Mac did not unlock")
+            // Each one counts as a wrong password for macOS, which slows down
+            // and finally blocks sign-in. Two in a row turn unlocking off.
+            if client.peerIsOpen, connection?.isAlive == true { failedUnlocks += 1 }
+            if failedUnlocks >= 2 { try? UnlockStorage.setEnabled(false, root: root); failedUnlocks = 0 }
             reply(client, .failure(.failed))
             return
         }
@@ -136,6 +141,7 @@ public final class UnlockHelperServer: @unchecked Sendable {
             reply(client, .failure(.failed))
             return
         }
+        failedUnlocks = 0
         reply(client, .holding)
         log.notice("unlocked and covered")
         hold(client: client, connection: opened, uid: config.uid)

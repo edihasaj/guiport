@@ -41,7 +41,12 @@ the unlock and the cover, and the Mac locked 0.08 seconds after disconnecting.
 - Type only while the Mac is locked. Check before every character, and stop if
   the Mac is not locked, so the password can never land in an app.
 - One attempt per request. A refused password is deleted, and unlocking stays
-  off until setup runs again. No retries.
+  off until setup runs again. No retries. When a typed password does not unlock
+  the Mac twice in a row, unlocking turns itself off (`guiport unlock on`).
+- Before the sign-in, the helper checks that the process at the other end of the
+  connection is Apple's, runs as root and lives in the protected system folder.
+  Port 5900 is not reserved: with Screen Sharing off, any program could listen
+  there and be handed the password.
 - No `guarded` message within 3 seconds of the unlock: disconnect, which locks.
 - Refuse when another Screen Sharing viewer is connected, when the user is not
   the console user, or when the Mac is already unlocked.
@@ -90,7 +95,7 @@ Errors: `{"ok":false,"code":"...","error":"..."}` with codes `unlock_not_set_up`
 | Part | Files |
 | --- | --- |
 | Protocol, no I/O | `GuiportCore/RFBHandshake.swift`, `GuiportCore/ModPow.swift`, `GuiportCore/UnlockProtocol.swift`, `GuiportCore/UnlockWire.swift` |
-| Loopback client | `GuiportMacAdapter/ScreenSharingClient.swift` |
+| Loopback client | `GuiportMacAdapter/ScreenSharingClient.swift`, `ScreenSharingOwner.swift` |
 | Helper, storage, setup | `GuiportMacAdapter/UnlockHelperServer.swift`, `UnlockChecks.swift`, `UnlockStorage.swift`, `UnlockSocket.swift`, `UnlockInstaller.swift`, `guiport/Commands/UnlockCommand.swift` |
 | Cover at the unlock | `GuiportMacAdapter/GuardUnlocker.swift`, `GuiportMacAdapter/GuardController.swift`, `GuardCommand.swift` |
 

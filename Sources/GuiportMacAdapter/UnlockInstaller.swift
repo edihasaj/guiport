@@ -147,13 +147,7 @@ public enum UnlockInstaller {
     public static func runHelper() throws {
         guard geteuid() == 0 else { throw error("unlock_needs_root", "launchd runs this helper as root") }
         signal(SIGPIPE, SIG_IGN)
-        try UnlockHelperServer(connector: makeConnector()).run()
-    }
-
-    /// Replaced by `ScreenSharingClient` when both branches are merged.
-    private static func makeConnector() -> UnlockConnecting { MissingConnector() }
-    private struct MissingConnector: UnlockConnecting {
-        func connect(user: String, password: String) throws -> UnlockConnection { throw UnlockError.screenSharingOff }
+        try UnlockHelperServer(connector: ScreenSharingClient()).run()
     }
 }
 #endif

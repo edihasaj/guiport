@@ -128,6 +128,13 @@ final class UnlockHelperServerTests: XCTestCase {
         XCTAssertEqual(next(client)["code"] as? String, "unlock_failed")
         waitForSessions()
         XCTAssertEqual(mac.closed, 1)
+        // A second one in a row turns unlocking off, before macOS blocks sign-in.
+        let second = connect()
+        _ = ask(second, .unlock); _ = next(second)
+        waitForSessions()
+        XCTAssertEqual(ask(connect(), .unlock)["code"] as? String, "unlock_disabled")
+        waitForSessions()
+        XCTAssertEqual(mac.connects, 2)
     }
 
     func testStopsTypingOnceTheMacIsUnlocked() {
