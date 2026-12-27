@@ -19,6 +19,9 @@ macOS ask about `sshd-session`. After the upgrade, run `guiport agent restart`.
   now let the agent in the GUI session record the screen, as clicks and keys
   already did. They need `guiport agent install` once and `guiport agent restart`
   after an upgrade; an outdated agent is reported as `agent_outdated`.
+- Apps keep drawing under the guard's cover. macOS took them for hidden and stopped
+  redrawing them, so most streams on a guarded Mac delivered one frame and then
+  nothing until somebody took a screenshot.
 - A client that disconnected before its answer could end the input agent, and
   with it lock a Mac that an agent was using. The agent now keeps running.
 - Running guiport's own tests no longer makes macOS ask whether a test build
