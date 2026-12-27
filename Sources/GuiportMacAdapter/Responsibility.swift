@@ -35,27 +35,9 @@ public enum Responsibility {
 
         guard let exePath = Bundle.main.executablePath else { return }
 
-        var attr: posix_spawnattr_t?
-        guard posix_spawnattr_init(&attr) == 0 else { return }
-        defer { posix_spawnattr_destroy(&attr) }
-        guard responsibility_spawnattrs_setdisclaim(&attr, 1) == 0 else { return }
-
-        var argv: [UnsafeMutablePointer<CChar>?] = ([exePath] + arguments.dropFirst()).map { strdup($0) }
-        argv.append(nil)
-
-        var childEnv = env
-        childEnv[marker] = "1"
-        var envp: [UnsafeMutablePointer<CChar>?] = childEnv.map { strdup("\($0.key)=\($0.value)") }
-        envp.append(nil)
-
-        defer {
-            for p in argv where p != nil { free(p) }
-            for p in envp where p != nil { free(p) }
-        }
-
-        var pid: pid_t = 0
         // stdio inherited by default (no file actions) → transparent passthrough.
-        guard posix_spawn(&pid, exePath, nil, &attr, argv, envp) == 0 else { return }
+        var pid: pid_t = 0
+        guard spawnDisclaimed(exePath, Array(arguments.dropFirst()), pid: &pid) == 0 else { return }
         // A caller that stops us with a signal (a harness calling terminate(),
         // `kill`, a closed session) only reaches this wrapper. Forward it so the
         // child, which owns the capture session, stops too instead of streaming on.
@@ -73,6 +55,31 @@ public enum Responsibility {
             exit((status >> 8) & 0xff)
         }
         exit(1)                            // killed by signal → generic failure
+    }
+
+    /// Whether macOS checks this process's own permissions, not its terminal's.
+    static var isDisclaimed: Bool { ProcessInfo.processInfo.environment[marker] != nil }
+
+    /// Starts `program` as its own responsible process. Returns 0 or an error number.
+    static func spawnDisclaimed(_ program: String, _ arguments: [String],
+                                actions: UnsafePointer<posix_spawn_file_actions_t?>? = nil, pid: inout pid_t) -> Int32 {
+        var attr: posix_spawnattr_t?
+        guard posix_spawnattr_init(&attr) == 0 else { return ENOMEM }
+        defer { posix_spawnattr_destroy(&attr) }
+        guard responsibility_spawnattrs_setdisclaim(&attr, 1) == 0 else { return EINVAL }
+
+        var argv: [UnsafeMutablePointer<CChar>?] = ([program] + arguments).map { strdup($0) }
+        argv.append(nil)
+        var environment = ProcessInfo.processInfo.environment
+        environment[marker] = "1"
+        var envp: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") }
+        envp.append(nil)
+        defer {
+            for p in argv where p != nil { free(p) }
+            for p in envp where p != nil { free(p) }
+        }
+
+        return posix_spawn(&pid, program, actions, &attr, argv, envp)
     }
 }
 

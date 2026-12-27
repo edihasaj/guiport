@@ -3,14 +3,12 @@ import Darwin
 import Foundation
 import GuiportCore
 
-/// Lets guiport processes start captures one after another.
-///
-/// When two processes reached macOS's capture service (`replayd`) in the same
-/// millisecond right after an unlock, it dropped both connections and never
-/// answered. The lock is only politeness: after `patience` the capture goes
-/// ahead, and macOS frees the lock of a process that dies.
+/// Lets guiport processes use macOS's capture service one after another; see
+/// `CaptureHelper` for why. The lock is only politeness: after `patience` the
+/// capture goes ahead, and macOS frees the lock of a process that dies.
 final class CaptureTurn {
-    static let patience: TimeInterval = 5
+    /// Longer than all attempts of one capture together.
+    static let patience: TimeInterval = 25
     private var fd: Int32
 
     init(path: String = SessionBridge.guiportDir + "/capture.lock", patience: TimeInterval = CaptureTurn.patience) {

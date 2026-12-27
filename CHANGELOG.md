@@ -22,6 +22,11 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
   (previously `find-text` misreported this as a Screen Recording problem).
 
 ### Fixed
+- Screenshots, text search and streams from several guiport processes at once no
+  longer fail with `capture_timeout` or "user declined TCCs". macOS keeps one
+  capture connection per app, so two guiport processes kept cancelling each
+  other. Every still capture now runs in a short-lived helper process, one at a
+  time, and a lost connection is tried again. This also covers `serve`.
 - A guard that guiport started by unlocking the Mac no longer locks by itself.
   macOS sometimes counted the last key of guiport's own password typing late,
   and the guard took it for a person: it locked the Mac and kept agents out for
