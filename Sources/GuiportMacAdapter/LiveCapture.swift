@@ -30,7 +30,11 @@ public enum LiveCapture {
             (request.target, request.fps, request.withOverlays, request.output, request.framesDir)
         try LockedGate.ensureUnlocked()
         try Doctor.ensureScreenRecordingOrThrow()
-        let (filter, sourceRect, sourcePixels, scope) = try await contentFilter(target: target, withOverlays: withOverlays)
+        let turn = CaptureTurn()
+        defer { turn.end() }
+        let (filter, sourceRect, sourcePixels, scope) = try await CaptureTurn.answered {
+            try await contentFilter(target: target, withOverlays: withOverlays)
+        }
         let dimensions = try StreamGeometry.dimensions(width: sourcePixels.width, height: sourcePixels.height)
         let config = SCStreamConfiguration()
         config.minimumFrameInterval = CMTime(seconds: 1 / fps, preferredTimescale: 600)
@@ -45,7 +49,8 @@ public enum LiveCapture {
         let receiver = FrameReceiver()
         let stream = SCStream(filter: filter, configuration: config, delegate: receiver)
         try stream.addStreamOutput(receiver, type: .screen, sampleHandlerQueue: receiver.queue)
-        try await stream.startCapture()
+        try await CaptureTurn.answered { try await stream.startCapture() }
+        turn.end()
         var stopped = false
         defer { if !stopped { Task { try? await stream.stopCapture() } } }
         var sequence = 0

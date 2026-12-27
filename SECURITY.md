@@ -43,7 +43,9 @@ Limits, stated plainly:
   compares macOS's own count of key presses with the ones guiport posted, ten
   times a second, and locks when somebody else typed. The first keys can still
   **reach the focused app** before the lock. `guiport guard status` reports
-  `secure_input`.
+  `secure_input`. For two seconds after guiport itself unlocked the Mac, this
+  check covers only the Mac's own keyboards, because macOS counts the keys of the
+  unlock late. Unlocking is refused while someone is connected by Screen Sharing.
 - Media, brightness and other system keys are not refused.
 - Input that skips event taps is not seen: Voice Control and Siri, programs that
   post events straight to one app (`CGEventPostToPid`) or use Accessibility
