@@ -57,6 +57,13 @@ public enum CaptureHelper {
         return [path, installed(insteadOf: path)].compactMap { $0 }.first { access($0, X_OK) == 0 }
     }
 
+    /// Call at launch. macOS reads the app's path and details on first use. After
+    /// `brew upgrade` removed the app they are gone, and ImageIO then crashes.
+    public static func rememberApp() {
+        if let app = CFBundleGetMainBundle() { _ = CFBundleGetInfoDictionary(app) }
+        _ = Bundle.main.executablePath
+    }
+
     /// `<prefix>/Cellar/guiport/<version>/…` → `<prefix>/opt/guiport/…`
     static func installed(insteadOf path: String) -> String? {
         let parts = path.split(separator: "/")

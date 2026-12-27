@@ -66,6 +66,7 @@ struct Guiport: AsyncParsableCommand {
         // terminal's. Re-execs (once) only for screen-capture commands.
         Responsibility.disclaimIfNeeded(arguments: CommandLine.arguments)
         ResourceWatchdog.start()
+        CaptureHelper.rememberApp()
         #endif
         installAdapter()
         await Self._mainAsync()
