@@ -67,7 +67,7 @@ public enum UnlockInstaller {
         let root = UnlockRoot()
         stopHelper()
         do {
-            try UnlockStorage.installBinary(from: binary, root: root)
+            try UnlockProgram.install(from: binary, root: root)
             try UnlockStorage.writeCredential(password, root: root)
             try UnlockStorage.writeConfig(UnlockConfig(uid: uid, user: user, enabled: true, version: Guiport.version), root: root)
             try UnlockStorage.installPlist(UnlockHelperPlist.dictionary(root: root), root: root)

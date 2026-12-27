@@ -1,6 +1,5 @@
 #if os(macOS)
 import Foundation
-import CryptoKit
 import Darwin
 
 /// Where every unlock-helper file lives. `root` is `/` in production; tests
@@ -9,7 +8,9 @@ import Darwin
 public struct UnlockRoot {
     public let root: URL
     public init(root: URL = URL(fileURLWithPath: "/")) { self.root = root }
-    public var helperBinary: URL { root.appendingPathComponent("Library/PrivilegedHelperTools/com.guiport.unlock-helper") }
+    static let programPath = "Contents/MacOS/guiport"
+    public var helperApp: URL { root.appendingPathComponent("Library/PrivilegedHelperTools/com.guiport.unlock-helper.app") }
+    public var helperBinary: URL { helperApp.appendingPathComponent(Self.programPath) }
     public var plist: URL { root.appendingPathComponent("Library/LaunchDaemons/com.guiport.unlock-helper.plist") }
     public var supportDir: URL { root.appendingPathComponent("Library/Application Support/guiport-unlock") }
     public var config: URL { supportDir.appendingPathComponent("config.json") }
@@ -32,7 +33,7 @@ public struct UnlockConfig: Codable, Equatable, Sendable {
 }
 
 public enum UnlockStorageError: Error, Equatable {
-    case notRoot, unsafePath(String), missing, badConfig, hashMismatch, io(String)
+    case notRoot, unsafePath(String), missing, badConfig, notThisProgram, io(String)
 }
 
 public enum UnlockStorage {
@@ -136,26 +137,6 @@ public enum UnlockStorage {
         try writeSecure(url, data: Data(text.utf8), mode: mode, expectedOwner: expectedOwner, root: root)
     }
 
-    /// Copy the running binary to the root-owned path, then hash-compare.
-    public static func installBinary(from source: URL, root: UnlockRoot,
-                                     expectedOwner: uid_t = expectedOwner) throws {
-        let sourceData: Data
-        do { sourceData = try Data(contentsOf: source) } catch {
-            throw UnlockStorageError.io("read source binary: \(error)")
-        }
-        try writeSecure(root.helperBinary, data: sourceData, mode: 0o755, expectedOwner: expectedOwner, root: root.root)
-        let installed = try Data(contentsOf: root.helperBinary)
-        guard sha256(sourceData) == sha256(installed) else {
-            try? FileManager.default.removeItem(atPath: root.helperBinary.path)
-            throw UnlockStorageError.hashMismatch
-        }
-        try verify(root.helperBinary, expectedOwner: expectedOwner, leafMode: 0o755, root: root.root)
-    }
-
-    public static func sha256(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
     public static func readConfig(root: UnlockRoot, expectedOwner: uid_t = expectedOwner) throws -> UnlockConfig {
         try verify(root.config, expectedOwner: expectedOwner, leafMode: 0o600, root: root.root)
         guard let data = try? Data(contentsOf: root.config),
@@ -244,10 +225,11 @@ public enum UnlockStorage {
     /// link at the end of a path, and `rmdir` keeps a directory that holds
     /// anything we did not put there.
     public static func removeAll(root: UnlockRoot) throws {
-        for file in [root.plist, root.socket, root.credential, root.config, root.helperBinary]
+        for file in [root.plist, root.socket, root.credential, root.config]
         where unlink(file.path) != 0 && errno != ENOENT {
             throw UnlockStorageError.io("remove \(file.path): \(errno)")
         }
+        try UnlockProgram.remove(root: root)
         for directory in [root.supportDir, root.socketDir] where rmdir(directory.path) != 0 && errno != ENOENT {
             throw UnlockStorageError.io("remove \(directory.path): \(errno)")
         }

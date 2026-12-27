@@ -55,7 +55,9 @@ the unlock and the cover, and the Mac locked 0.08 seconds after disconnecting.
   the console user, or when the Mac is already unlocked.
 - The helper binary and all its files are owned by root in directories only
   root can write. launchd must never run a binary a user can replace, such as
-  the one in Homebrew's folder. Setup copies the binary and verifies the copy.
+  the one in Homebrew's folder. Setup copies the whole app, because macOS kills
+  a program that is signed as part of an app and runs outside it. It then checks
+  the copy's signature and that the copy is the very code that is running.
 - Every request and its outcome is logged without secrets.
 - Setup checks the password with the account database, not by signing in to
   Screen Sharing: closing that connection would lock the Mac.
@@ -80,7 +82,7 @@ meanwhile share that unlock.
 
 | Path | Owner, mode |
 | --- | --- |
-| `/Library/PrivilegedHelperTools/com.guiport.unlock-helper` | root:wheel 0755 |
+| `/Library/PrivilegedHelperTools/com.guiport.unlock-helper.app` | root:wheel 0755, files 0644 |
 | `/Library/LaunchDaemons/com.guiport.unlock-helper.plist` | root:wheel 0644 |
 | `/Library/Application Support/guiport-unlock/` | root:wheel 0700 |
 | `.../config.json` (uid, user name, enabled, version) | root:wheel 0600 |
@@ -113,7 +115,7 @@ Errors: `{"ok":false,"code":"...","error":"..."}` with codes `unlock_not_set_up`
 | --- | --- |
 | Protocol, no I/O | `GuiportCore/RFBHandshake.swift`, `GuiportCore/ModPow.swift`, `GuiportCore/UnlockProtocol.swift`, `GuiportCore/UnlockWire.swift` |
 | Loopback client | `GuiportMacAdapter/ScreenSharingClient.swift`, `ScreenSharingOwner.swift` |
-| Helper, storage, setup | `GuiportMacAdapter/UnlockHelperServer.swift`, `UnlockChecks.swift`, `UnlockStorage.swift`, `UnlockSocket.swift`, `UnlockInstaller.swift`, `guiport/Commands/UnlockCommand.swift` |
+| Helper, storage, setup | `GuiportMacAdapter/UnlockHelperServer.swift`, `UnlockChecks.swift`, `UnlockStorage.swift`, `UnlockProgram.swift`, `UnlockSocket.swift`, `UnlockInstaller.swift`, `guiport/Commands/UnlockCommand.swift` |
 | Cover at the unlock | `GuiportMacAdapter/GuardUnlocker.swift`, `GuiportMacAdapter/GuardController.swift`, `GuardCommand.swift` |
 
 The helper talks to the client through this protocol, so each can be built and
@@ -142,5 +144,5 @@ public protocol UnlockConnecting {
   without a cover. The helper cannot tell.
 - If a person unlocks with Touch ID or a watch in the second the helper types, a
   key or two can reach an app before macOS reports the unlock.
-- Setup copies the binary it was started from. It cannot know whether another
-  program replaced that file before `sudo` ran.
+- Setup installs the program it was started as. It cannot know whether another
+  program replaced guiport before `sudo` ran.

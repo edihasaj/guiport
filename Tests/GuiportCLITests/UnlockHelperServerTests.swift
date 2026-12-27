@@ -10,6 +10,7 @@ private final class FakeMac: @unchecked Sendable, UnlockConnecting {
     private let lock = NSLock()
     private var _locked = true, _typed = "", _connects = 0, _closed = 0, _alive = true
     var viewers: Int? = 0
+    var viewersAfterWake: Int? = 1
     var uid = getuid()
     var connectError: UnlockError?
     var unlocks = true
@@ -34,7 +35,7 @@ private final class FakeMac: @unchecked Sendable, UnlockConnecting {
         let mac: FakeMac
         init(mac: FakeMac) { self.mac = mac }
         var isAlive: Bool { mac.sync { mac._alive } }
-        func wake() throws {}
+        func wake() throws { mac.viewers = mac.viewersAfterWake }
         func typePasswordAndReturn(_ password: String, isLocked: () -> Bool, isWanted: () -> Bool) throws {
             for (index, character) in password.enumerated() {
                 if index == mac.unlockAfterCharacters { mac.locked = false }
@@ -44,7 +45,7 @@ private final class FakeMac: @unchecked Sendable, UnlockConnecting {
             }
             if mac.unlocks { mac.locked = false }
         }
-        func close() { mac.sync { mac._closed += 1; mac._locked = true } }
+        func close() { mac.viewers = 0; mac.sync { mac._closed += 1; mac._locked = true } }
     }
 }
 
@@ -171,6 +172,14 @@ final class UnlockHelperServerTests: XCTestCase {
         XCTAssertEqual(code { mac.uid -= 1; try? UnlockStorage.setEnabled(false, root: root) }, "unlock_disabled")
         waitForSessions()
         XCTAssertEqual(mac.connects, 0)
+    }
+
+    func testDoesNotTypeWhenSomebodyConnectedMeanwhile() {
+        mac.viewersAfterWake = 2
+        XCTAssertEqual(ask(connect(), .unlock)["code"] as? String, "unlock_viewer_connected")
+        waitForSessions()
+        XCTAssertEqual(mac.typed, "")
+        XCTAssertEqual(mac.closed, 1)
     }
 
     func testRefusedPasswordIsForgottenAndNeverRetried() {

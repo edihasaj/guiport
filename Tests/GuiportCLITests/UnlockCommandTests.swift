@@ -53,7 +53,38 @@ final class UnlockCommandTests: XCTestCase {
 
     func testLaunchdRunsOnlyTheRootOwnedCopy() {
         XCTAssertEqual(UnlockHelperPlist.dictionary(root: UnlockRoot())["ProgramArguments"] as? [String],
-                       ["/Library/PrivilegedHelperTools/com.guiport.unlock-helper", "unlock-helper"])
+                       ["/Library/PrivilegedHelperTools/com.guiport.unlock-helper.app/Contents/MacOS/guiport", "unlock-helper"])
+    }
+
+    /// macOS kills a program that was signed as part of an app and then copied
+    /// out of it, so the copy must be the whole app.
+    func testInstallsTheWholeAppAndRefusesAnotherProgram() throws {
+        let contents = root.root.appendingPathComponent("source.app/Contents"), files = FileManager.default
+        for folder in ["MacOS", "Resources", "_CodeSignature"] {
+            try files.createDirectory(at: contents.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        let program = contents.appendingPathComponent("MacOS/guiport")
+        try files.copyItem(atPath: "/usr/bin/true", toPath: program.path)
+        for name in ["Info.plist", "Resources/icon", "_CodeSignature/CodeResources"] {
+            try Data(name.utf8).write(to: contents.appendingPathComponent(name))
+        }
+        let installed = root.helperApp.appendingPathComponent("Contents")
+        XCTAssertThrowsError(try UnlockProgram.install(from: program, root: root), "it is not the running program")
+        XCTAssertFalse(files.fileExists(atPath: root.helperApp.path))
+        try UnlockProgram.install(from: program, root: root) { _ in true }
+        XCTAssertEqual(try files.subpathsOfDirectory(atPath: installed.path).sorted(), try files.subpathsOfDirectory(atPath: contents.path).sorted())
+        XCTAssertEqual(try mode(root.helperBinary), 0o755)
+        XCTAssertEqual(try mode(installed.appendingPathComponent("Info.plist")), 0o644)
+        try files.createSymbolicLink(atPath: contents.appendingPathComponent("Resources/link").path, withDestinationPath: "/etc/hosts")
+        XCTAssertThrowsError(try UnlockProgram.install(from: program, root: root) { _ in true })
+        try UnlockProgram.remove(root: root)
+        XCTAssertFalse(files.fileExists(atPath: root.helperApp.path))
+    }
+
+    func testRecognisesTheRunningProgram() throws {
+        let own = try XCTUnwrap(Bundle.main.executableURL)
+        XCTAssertTrue(UnlockProgram.isRunningProgram(own))
+        XCTAssertFalse(UnlockProgram.isRunningProgram(URL(fileURLWithPath: "/usr/bin/true")))
     }
 
     func testFilesArePrivateExcludedFromBackupAndRemoved() throws {

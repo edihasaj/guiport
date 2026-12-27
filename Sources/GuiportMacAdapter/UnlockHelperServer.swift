@@ -114,6 +114,13 @@ public final class UnlockHelperServer: @unchecked Sendable {
             let opened = try connector.connect(user: config.user, password: password)
             connection = opened
             try opened.wake()
+            // Signing in and waking take seconds: did somebody else connect?
+            // This connection counts as one viewer.
+            guard let viewers = checks.viewers(), viewers <= 1 else {
+                log.error("another viewer connected; not typing")
+                reply(client, .failure(.viewerConnected))
+                return
+            }
             try opened.typePasswordAndReturn(password, isLocked: { self.isLocked(for: config.uid) },
                                              isWanted: { client.peerIsOpen })
         } catch {
