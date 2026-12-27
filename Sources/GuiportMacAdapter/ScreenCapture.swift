@@ -47,7 +47,7 @@ enum ScreenCapture {
     /// Capture a full display by its `CGDirectDisplayID`.
     static func captureDisplay(_ displayID: CGDirectDisplayID, scale: CGFloat) throws -> CGImage {
         if #available(macOS 14.0, *) {
-            return try runBlocking { try await captureDisplaySCK(displayID, scale: scale) }
+            return try CaptureTurn.take { try runBlocking { try await captureDisplaySCK(displayID, scale: scale) } }
         }
         guard let image = CGDisplayCreateImage(displayID) else {
             throw GuiportError(code: "capture_failed",
@@ -60,7 +60,7 @@ enum ScreenCapture {
     /// Capture a single window by its `CGWindowID`.
     static func captureWindow(_ windowID: CGWindowID, scale: CGFloat) throws -> CGImage {
         if #available(macOS 14.0, *) {
-            return try runBlocking { try await captureWindowSCK(windowID, scale: scale) }
+            return try CaptureTurn.take { try runBlocking { try await captureWindowSCK(windowID, scale: scale) } }
         }
         let opts: CGWindowImageOption = [.boundsIgnoreFraming, .bestResolution]
         guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, windowID, opts) else {
@@ -113,7 +113,10 @@ enum ScreenCapture {
     /// Run an async operation to completion from a synchronous (CLI) call site.
     /// Safe because the CLI's calling thread is not part of Swift's cooperative pool,
     /// so blocking it on the semaphore cannot deadlock the awaiting Task.
-    private static func runBlocking<T>(_ operation: @Sendable @escaping () async throws -> T) throws -> T {
+    ///
+    /// macOS can drop the connection to its capture service without ever calling
+    /// back. Without a limit the process then hangs, and blocks later captures.
+    static func runBlocking<T>(timeout: TimeInterval = 10, _ operation: @Sendable @escaping () async throws -> T) throws -> T {
         let semaphore = DispatchSemaphore(value: 0)
         let box = ResultBox<T>()
         Task.detached(priority: .userInitiated) {
@@ -121,7 +124,10 @@ enum ScreenCapture {
             catch { box.value = .failure(error) }
             semaphore.signal()
         }
-        semaphore.wait()
+        guard semaphore.wait(timeout: .now() + timeout) == .success else {
+            throw GuiportError(code: "capture_timeout", message: "macOS did not deliver the picture within \(Int(timeout)) seconds",
+                               hint: "Run the command again.")
+        }
         switch box.value {
         case .success(let v): return v
         case .failure(let e): throw e

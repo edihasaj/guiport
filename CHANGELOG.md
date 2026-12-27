@@ -22,6 +22,14 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
   (previously `find-text` misreported this as a Screen Recording problem).
 
 ### Fixed
+- A guard that guiport started by unlocking the Mac no longer locks by itself.
+  macOS sometimes counted the last key of guiport's own password typing late,
+  and the guard took it for a person: it locked the Mac and kept agents out for
+  two minutes. A press on the Mac's own keyboard still locks at once.
+- Screenshots no longer hang forever when macOS drops the connection to its
+  capture service, which happened to two screenshots that started together right
+  after an unlock. guiport's captures now take turns, and one that gets no
+  answer fails with `capture_timeout` after ten seconds.
 - Typed text and clicks no longer pick up a modifier key that macOS believes is
   held, for example a Command key left down by Screen Sharing. Text was silently
   lost as shortcuts.
