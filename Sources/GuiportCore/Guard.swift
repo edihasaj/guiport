@@ -252,7 +252,7 @@ public enum AppResolution {
             }
             throw GuiportError(code: "app_not_found", message: "no app specified", hint: "pass --app (or --window)")
         }
-        guard let hit = prefer(matches(candidates, name: name, bundleId: \.bundleId, appName: \.name), windowTitle: windowTitle) else {
+        guard let hit = prefer(matches(candidates, name: name, bundleId: { $0.bundleId }, appName: { $0.name }), windowTitle: windowTitle) else {
             throw GuiportError(code: "app_not_found", message: "no running app matches \"\(name)\"", hint: "use `guiport apps` to list")
         }
         return hit
