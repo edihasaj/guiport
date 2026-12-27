@@ -136,9 +136,10 @@ enum GuiSession {
 
     /// The guiport that runs `arguments`: the installed one, also when Homebrew
     /// has replaced the version this agent was started from.
-    static func program(for arguments: [String], own: String) -> String {
+    static func program(for arguments: [String], own: String,
+                        recorder: (String) -> String? = { RecordingApp.program(for: $0) }) -> String {
         let installed = CaptureHelper.installed(insteadOf: own).flatMap { access($0, X_OK) == 0 ? $0 : nil }
-        let program = installed ?? own
+        let program = recorder(installed ?? own) ?? installed ?? own
         guard Responsibility.subcommand(of: arguments) == "stream" else { return program }
         return AppPrograms.forStreams(from: program) ?? program
     }

@@ -4,6 +4,19 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.2.3] — 2026-12-27
+
+macOS asks once whether guiport may record the screen, and no longer after every
+update.
+
+### Fixed
+- "guiport is requesting to bypass the system private window picker" came back
+  after every update, because macOS asks once for each place an app records from
+  and Homebrew gives every version its own folder. guiport now records from one
+  copy of its signed app, `~/.guiport/app/guiport.app`, and updates it there.
+  macOS asks about that copy once more. It may still ask again about once a month,
+  as it does for every app that records the screen.
+
 ## [0.2.2] — 2026-12-27
 
 Apps no longer freeze behind the guard's cover, so streams of a covered Mac keep
