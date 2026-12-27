@@ -53,6 +53,7 @@ struct Guiport: AsyncParsableCommand {
             GuardWatchdogCommand.self,
             UnlockCommand.self,
             UnlockHelperCommand.self,
+            CaptureHelperCommand.self,
         ],
         defaultSubcommand: nil
     )
@@ -65,6 +66,7 @@ struct Guiport: AsyncParsableCommand {
         // terminal's. Re-execs (once) only for screen-capture commands.
         Responsibility.disclaimIfNeeded(arguments: CommandLine.arguments)
         ResourceWatchdog.start()
+        CaptureHelper.rememberApp()
         #endif
         installAdapter()
         await Self._mainAsync()
