@@ -33,14 +33,28 @@ public enum CaptureHelper {
     // MARK: - Caller
 
     static func capture(_ source: Source, scale: CGFloat) throws -> CGImage {
-        guard let program = Bundle.main.executablePath, (program as NSString).lastPathComponent == "guiport" else {
-            return try CaptureTurn.take { try ScreenCapture.captureInProcess(source, scale: scale) }
-        }
-        return try CaptureTurn.take {
-            try retrying {
-                try image(from: run(program, [command] + source.arguments + ["--scale", "\(scale)"], limit: helperLimit + 2))
+        try CaptureTurn.take {
+            guard let program = program(at: Bundle.main.executablePath) else {
+                return try ScreenCapture.captureInProcess(source, scale: scale)
+            }
+            do {
+                return try retrying {
+                    var reply = try run(program, [command] + source.arguments + ["--scale", "\(scale)"], limit: helperLimit + 2)
+                    return try image(from: &reply)
+                }
+            } catch let error as GuiportError where error.code == refusedCode && !Responsibility.isDisclaimed
+                && CGPreflightScreenCaptureAccess() {
+                // The terminal may record the screen, guiport itself may not.
+                return try ScreenCapture.captureInProcess(source, scale: scale)
             }
         }
+    }
+
+    /// `nil` when this program cannot be started again: tests, or a `serve` whose
+    /// version Homebrew has removed since.
+    static func program(at path: String?) -> String? {
+        guard let path, (path as NSString).lastPathComponent == "guiport", access(path, X_OK) == 0 else { return nil }
+        return path
     }
 
     /// A live `stream` can still take the connection away. Another try gets it back.
@@ -54,11 +68,11 @@ public enum CaptureHelper {
     /// Runs `program` as its own responsible process, so macOS checks guiport's
     /// permission and not the terminal's, and returns what it printed.
     static func run(_ program: String, _ arguments: [String], limit: TimeInterval) throws -> Data {
-        func failed(_ what: String) -> GuiportError {
-            GuiportError(code: "capture_failed", message: "could not \(what) the capture helper: \(String(cString: strerror(errno)))")
+        func failed(_ number: Int32) -> GuiportError {
+            GuiportError(code: "capture_failed", message: "could not start the capture helper: \(String(cString: strerror(number)))")
         }
         var ends: [Int32] = [-1, -1]
-        guard pipe(&ends) == 0 else { throw failed("connect to") }
+        guard pipe(&ends) == 0 else { throw failed(errno) }
         defer { for end in ends where end >= 0 { close(end) } }
         for end in ends { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
 
@@ -68,7 +82,9 @@ public enum CaptureHelper {
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_adddup2(&actions, ends[1], 1)
         posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
-        guard let pid = Responsibility.spawnDisclaimed(program, arguments, actions: &actions) else { throw failed("start") }
+        var pid: pid_t = 0
+        let started = Responsibility.spawnDisclaimed(program, arguments, actions: &actions, pid: &pid)
+        guard started == 0 else { throw failed(started) }
         close(ends[1]); ends[1] = -1
 
         var output = Data(), buffer = [UInt8](repeating: 0, count: 1 << 18), finished = false
@@ -90,7 +106,9 @@ public enum CaptureHelper {
         return output
     }
 
-    // MARK: - Reply: "I" and a TIFF, or "E" and code, message, hint
+    // MARK: - Reply: a TIFF and "I", or code, message, hint and "E"
+    // The mark comes last: no second copy of a large picture, and it shows that
+    // nothing is missing.
 
     static func reply(_ image: CGImage) throws -> Data {
         let data = NSMutableData()
@@ -101,7 +119,8 @@ public enum CaptureHelper {
         guard CGImageDestinationFinalize(writer) else {
             throw GuiportError(code: "capture_failed", message: "could not encode the picture")
         }
-        return Data("I".utf8) + (data as Data)
+        data.append(Data("I".utf8))
+        return data as Data
     }
 
     static func reply(_ error: Error) -> Data {
@@ -109,14 +128,14 @@ public enum CaptureHelper {
             code: refusedCode, message: "macOS refused the screen capture: \(error.localizedDescription)",
             hint: "Grant Screen Recording permission and retry.")
         let fields = [known.code, known.message, known.hint ?? ""]
-        return Data("E".utf8) + ((try? JSONEncoder().encode(fields)) ?? Data())
+        return ((try? JSONEncoder().encode(fields)) ?? Data()) + Data("E".utf8)
     }
 
-    static func image(from reply: Data) throws -> CGImage {
-        let body = Data(reply.dropFirst())
-        if reply.first == UInt8(ascii: "I"), let source = CGImageSourceCreateWithData(body as CFData, nil),
+    static func image(from reply: inout Data) throws -> CGImage {
+        let mark = reply.popLast()
+        if mark == UInt8(ascii: "I"), let source = CGImageSourceCreateWithData(reply as CFData, nil),
            let image = CGImageSourceCreateImageAtIndex(source, 0, nil) { return image }
-        if reply.first == UInt8(ascii: "E"), let fields = try? JSONDecoder().decode([String].self, from: body), fields.count == 3 {
+        if mark == UInt8(ascii: "E"), let fields = try? JSONDecoder().decode([String].self, from: reply), fields.count == 3 {
             throw GuiportError(code: fields[0], message: fields[1], hint: fields[2].isEmpty ? nil : fields[2])
         }
         throw GuiportError(code: refusedCode, message: "the capture helper ended without a picture", hint: "Run the command again.")
@@ -126,6 +145,12 @@ public enum CaptureHelper {
 
     /// Body of the hidden `capture-helper` command.
     public static func serveOnce(_ source: Source, scale: Double) {
+        // A caller that is killed gives up its turn. Give up the connection too.
+        let caller = DispatchSource.makeProcessSource(identifier: getppid(), eventMask: .exit, queue: .global())
+        caller.setEventHandler { _exit(1) }
+        caller.resume()
+        if getppid() == 1 { _exit(1) }
+        defer { caller.cancel() }
         let answer: Data
         do { answer = try reply(ScreenCapture.captureInProcess(source, scale: scale, timeout: helperLimit)) } catch { answer = reply(error) }
         answer.withUnsafeBytes { bytes in

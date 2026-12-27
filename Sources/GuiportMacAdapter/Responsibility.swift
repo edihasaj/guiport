@@ -36,7 +36,8 @@ public enum Responsibility {
         guard let exePath = Bundle.main.executablePath else { return }
 
         // stdio inherited by default (no file actions) → transparent passthrough.
-        guard let pid = spawnDisclaimed(exePath, Array(arguments.dropFirst())) else { return }
+        var pid: pid_t = 0
+        guard spawnDisclaimed(exePath, Array(arguments.dropFirst()), pid: &pid) == 0 else { return }
         // A caller that stops us with a signal (a harness calling terminate(),
         // `kill`, a closed session) only reaches this wrapper. Forward it so the
         // child, which owns the capture session, stops too instead of streaming on.
@@ -56,13 +57,16 @@ public enum Responsibility {
         exit(1)                            // killed by signal → generic failure
     }
 
-    /// Starts `program` as its own responsible process. `nil` when that fails.
+    /// Whether macOS checks this process's own permissions, not its terminal's.
+    static var isDisclaimed: Bool { ProcessInfo.processInfo.environment[marker] != nil }
+
+    /// Starts `program` as its own responsible process. Returns 0 or an error number.
     static func spawnDisclaimed(_ program: String, _ arguments: [String],
-                                actions: UnsafePointer<posix_spawn_file_actions_t?>? = nil) -> pid_t? {
+                                actions: UnsafePointer<posix_spawn_file_actions_t?>? = nil, pid: inout pid_t) -> Int32 {
         var attr: posix_spawnattr_t?
-        guard posix_spawnattr_init(&attr) == 0 else { return nil }
+        guard posix_spawnattr_init(&attr) == 0 else { return ENOMEM }
         defer { posix_spawnattr_destroy(&attr) }
-        guard responsibility_spawnattrs_setdisclaim(&attr, 1) == 0 else { return nil }
+        guard responsibility_spawnattrs_setdisclaim(&attr, 1) == 0 else { return EINVAL }
 
         var argv: [UnsafeMutablePointer<CChar>?] = ([program] + arguments).map { strdup($0) }
         argv.append(nil)
@@ -75,10 +79,7 @@ public enum Responsibility {
             for p in envp where p != nil { free(p) }
         }
 
-        var pid: pid_t = 0
-        let result = posix_spawn(&pid, program, actions, &attr, argv, envp)
-        guard result == 0 else { errno = result; return nil }
-        return pid
+        return posix_spawn(&pid, program, actions, &attr, argv, envp)
     }
 }
 

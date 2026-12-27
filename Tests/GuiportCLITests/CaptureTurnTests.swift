@@ -66,18 +66,21 @@ final class CaptureTurnTests: XCTestCase {
                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: 20, height: 30))
-        let image = try CaptureHelper.image(from: CaptureHelper.reply(context.makeImage()!))
+        var reply = try CaptureHelper.reply(context.makeImage()!)
+        let image = try CaptureHelper.image(from: &reply)
         XCTAssertEqual([image.width, image.height], [40, 30])
         XCTAssertEqual(image.colorSpace?.name, CGColorSpace.displayP3)
     }
 
     func testTheHelpersErrorArrivesUnchanged() {
         let sent = GuiportError(code: "no_window", message: "gone", hint: "look again")
-        XCTAssertThrowsError(try CaptureHelper.image(from: CaptureHelper.reply(sent))) {
+        var reply = CaptureHelper.reply(sent)
+        XCTAssertThrowsError(try CaptureHelper.image(from: &reply)) {
             let error = $0 as? GuiportError
             XCTAssertEqual([error?.code, error?.message, error?.hint], ["no_window", "gone", "look again"])
         }
-        XCTAssertThrowsError(try CaptureHelper.image(from: Data())) {
+        var nothing = Data()
+        XCTAssertThrowsError(try CaptureHelper.image(from: &nothing)) {
             XCTAssertEqual(($0 as? GuiportError)?.code, "capture_refused")
         }
     }
@@ -91,6 +94,15 @@ final class CaptureTurnTests: XCTestCase {
         }
         let pid = try XCTUnwrap(pid_t(String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
         XCTAssertEqual(kill(pid, 0), -1, "it would keep the connection")
+    }
+
+    /// `brew upgrade` removes the version that a running `serve` was started from.
+    func testARemovedProgramIsNotStarted() {
+        XCTAssertNil(CaptureHelper.program(at: "/opt/homebrew/Cellar/guiport/0.0.0/guiport"))
+        XCTAssertNil(CaptureHelper.program(at: "/bin/sh"))
+        XCTAssertThrowsError(try CaptureHelper.run("/nonexistent/guiport", [], limit: 1)) {
+            XCTAssertEqual(($0 as? GuiportError)?.message, "could not start the capture helper: No such file or directory")
+        }
     }
 
     func testOnlyALostConnectionIsTriedAgain() throws {

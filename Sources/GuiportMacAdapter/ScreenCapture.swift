@@ -28,7 +28,7 @@ enum ScreenCapture {
             // never triggers the TCC prompt or enrols the binary. SCScreenshotManager
             // capture does. Errors are swallowed — this is best-effort.
             // In this process: it is the one that waits for the person's answer.
-            _ = try? captureInProcess(.display(CGMainDisplayID()), scale: 1.0)
+            _ = try? CaptureTurn.take { try captureInProcess(.display(CGMainDisplayID()), scale: 1.0) }
         } else {
             _ = CGDisplayCreateImage(CGMainDisplayID())
         }
