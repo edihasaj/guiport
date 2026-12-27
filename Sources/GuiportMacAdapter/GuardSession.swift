@@ -14,10 +14,55 @@ public enum GuardSession {
 }
 
 enum LockedGate {
-    /// Fail fast before any permission prompt (e.g. find-text must not open
-    /// System Settings when the session is merely locked).
+    /// Before any permission prompt (e.g. find-text must not open System
+    /// Settings when the session is merely locked). Where the owner has set up
+    /// unlocking, the daemon unlocks and covers the Mac first.
     static func ensureUnlocked() throws {
-        if GuardSession.isLocked() { throw GuiportError.screenLocked() }
+        let locked = GuardSession.isLocked()
+        if SessionBridge.isDaemon || !UnlockSession.isSetUp {
+            if locked { throw GuiportError.screenLocked() }
+        } else if locked {
+            guard SessionBridge.isDaemonRunning() else { throw GuiportError.screenLocked() }
+            _ = try UnlockSession.start(maxMinutes: GuardConfig.maxMaxMinutes, automatic: true)
+        } else {
+            UnlockSession.noteActivity()
+        }
+    }
+}
+
+/// Client side of a guard on a locked Mac.
+public enum UnlockSession {
+    /// Only the configured user can open the helper's socket.
+    static var isSetUp: Bool { access(UnlockRoot().socket.path, R_OK | W_OK) == 0 }
+
+    /// Returns the guard status once the Mac is unlocked and covered.
+    public static func start(maxMinutes: Int, automatic: Bool) throws -> [String: Any] {
+        var reply = try SessionBridge.sendReturning(["op": "guard_start", "maxMinutes": maxMinutes, "unlock": true, "automatic": automatic])
+        // The daemon gives up by itself before this does.
+        let deadline = Date().addingTimeInterval(45)
+        while reply["unlock"] as? String == "unlocking", Date() < deadline {
+            usleep(100_000)
+            reply = try SessionBridge.sendReturning(["op": "guard_status"])
+        }
+        SessionBridge.forgetGuardState()
+        // Automatic: a person may have unlocked it in the meantime.
+        if reply["guarded"] as? Bool == true || (automatic && reply["locked"] as? Bool == false) { return reply }
+        throw GuiportError(code: (reply["unlock_code"] ?? reply["code"]) as? String ?? "unlock_failed",
+                           message: (reply["unlock_error"] ?? reply["error"]) as? String ?? "the Mac could not be unlocked")
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var notedAt: TimeInterval = -.infinity
+
+    /// Keeps an automatic session open; at most one message every 5 seconds.
+    static func noteActivity() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let due = lock.withLock { () -> Bool in
+            guard now - notedAt >= 5 else { return false }
+            notedAt = now
+            return true
+        }
+        if due { _ = try? SessionBridge.sendReturning(["op": "guard_activity"]) }
     }
 }
 
@@ -31,11 +76,15 @@ public enum GuardEventTag {
     /// can tell guiport's own from a person's (see `UnseenKeyDetector`).
     public static func tag(_ event: CGEvent?) {
         event?.setIntegerValueField(.eventSourceUserData, value: Self.userData)
+        countLock.withLock { lastTag = ProcessInfo.processInfo.systemUptime }
         if event?.type == .keyDown { countKeyDown() }
     }
     private static let countLock = NSLock()
     nonisolated(unsafe) private static var count: UInt32 = 0
     private static func countKeyDown() { countLock.withLock { count &+= 1 } }
+    nonisolated(unsafe) private static var lastTag: TimeInterval?
+    /// Seconds since this process last posted input.
+    static var sinceLastTag: TimeInterval? { countLock.withLock { lastTag }.map { ProcessInfo.processInfo.systemUptime - $0 } }
     static var keyDownCount: UInt32 { countLock.withLock { count } }
     public static func isTagged(_ event: CGEvent) -> Bool {
         event.getIntegerValueField(.eventSourceUserData) == Self.userData

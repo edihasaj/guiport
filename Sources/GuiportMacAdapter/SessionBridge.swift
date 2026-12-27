@@ -265,6 +265,8 @@ public enum SessionBridge {
         return value
     }
 
+    static func forgetGuardState() { guardActive = nil }
+
     /// Guard status when a daemon answers; nil when it does not (status
     /// must still print, just report guarded=false).
     public static func guardStatus() -> [String: Any]? {
@@ -458,6 +460,7 @@ public enum SessionBridge {
                 return nil
             }()
             OverlayHost.noteActivity(kind: kind, point: point)
+            Self.onMain { GuardController.shared.noteActivity() }
 
             // An "activity" op is overlay-only — no input to post.
             if operation == "activity" { throw EarlyOK() }

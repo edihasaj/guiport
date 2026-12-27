@@ -31,8 +31,10 @@ final class GuardController {
     private var lockAttempt = 0
     private var exitWhenReleased = false
     private var maxMinutes = GuardConfig.defaultMaxMinutes
+    private var automatic = false
+    private var lastTouch: TimeInterval?
     private lazy var unlocker = GuardUnlocker(
-        startGuard: { [unowned self] in start(maxMinutes: maxMinutes) },
+        startGuard: { [unowned self] in start(maxMinutes: maxMinutes, automatic: automatic) },
         helperLeft: { [unowned self] in if isActive { send(.stop(keepUnlocked: false)) } })
 
     private init() {
@@ -56,17 +58,24 @@ final class GuardController {
         switch op["op"] as? String {
         case "guard_start":
             let minutes = (op["maxMinutes"] as? Int) ?? GuardConfig.defaultMaxMinutes
-            return op["unlock"] as? Bool == true && GuardSession.isLocked() ? unlock(maxMinutes: minutes) : start(maxMinutes: minutes)
+            let automatic = op["automatic"] as? Bool ?? false
+            if op["unlock"] as? Bool == true, GuardSession.isLocked() { return unlock(maxMinutes: minutes, automatic: automatic) }
+            // Another command has just opened the session, or a person has.
+            return automatic ? status() : start(maxMinutes: minutes)
+        case "guard_activity": noteActivity(); return ["ok": true]
         case "guard_stop": return stop(keepUnlocked: (op["keepUnlocked"] as? Bool) ?? false)
         case "guard_status": return status()
         default: return ["ok": false, "code": "guard_unknown_op", "error": "unknown guard op"]
         }
     }
 
+    func noteActivity() { send(.activity) }
+
     private func status() -> [String: Any] {
         var out: [String: Any] = ["ok": true, "guarded": machine.state == .guarded,
                                   "state": machine.state.rawValue, "locked": GuardSession.isLocked()]
         if let deadline = machine.deadline { out["seconds_left"] = max(0, Int(deadline - Self.now())) }
+        if machine.idle != nil { out["automatic"] = true }
         // While a password field has focus, macOS may hide key presses from
         // the guard. See SECURITY.md.
         if isActive { out["secure_input"] = IsSecureEventInputEnabled() }
@@ -80,7 +89,13 @@ final class GuardController {
     }
 
     /// Answers at once; the client follows the progress with `guard_status`.
-    private func unlock(maxMinutes: Int) -> [String: Any] {
+    private func unlock(maxMinutes: Int, automatic: Bool) -> [String: Any] {
+        // Commands that run at the same time share one unlock.
+        if unlocker.phase == .unlocking, automatic { return status() }
+        guard !personPresent else {
+            let failure = UnlockWire.Failure.personPresent
+            return ["ok": false, "code": failure.rawValue, "error": failure.message]
+        }
         // Check what can fail before unlocking anything.
         guard AXIsProcessTrusted() else {
             return ["ok": false, "code": "ax_not_trusted", "error": "Accessibility permission required for the guard event tap"]
@@ -89,19 +104,29 @@ final class GuardController {
             return ["ok": false, "code": "guard_bad_max_minutes", "error": "--max-minutes must be between 1 and \(GuardConfig.maxMaxMinutes)"]
         }
         self.maxMinutes = maxMinutes
+        self.automatic = automatic
         if let failure = unlocker.begin() { return ["ok": false, "code": failure.rawValue, "error": failure.message] }
         return status()
     }
 
-    private func start(maxMinutes: Int) -> [String: Any] {
+    private var personPresent: Bool {
+        // The hardware level: what Screen Sharing types is not counted there.
+        let hardware = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown]
+            .map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? .infinity
+        return PersonPresence.blocksUnlock(sinceTouch: lastTouch.map { Self.now() - $0 }, sinceHardwareInput: hardware,
+                                           sinceOwnInput: GuardEventTag.sinceLastTag)
+    }
+
+    private func start(maxMinutes: Int, automatic: Bool = false) -> [String: Any] {
         func failure(_ code: String, _ message: String) -> [String: Any] { ["ok": false, "code": code, "error": message] }
         if GuardSession.isLocked() { return failure("screen_locked", GuiportError.screenLocked().message) }
         guard AXIsProcessTrusted() else {
             return failure("ax_not_trusted", "Accessibility permission required for the guard event tap")
         }
-        guard let config = try? GuardConfig(maxMinutes: maxMinutes) else {
+        guard let config = try? GuardConfig(maxMinutes: maxMinutes, idle: automatic ? GuardConfig.automaticIdle : nil) else {
             return failure("guard_bad_max_minutes", "--max-minutes must be between 1 and \(GuardConfig.maxMaxMinutes)")
         }
+        if machine.state == .guarded, machine.idle != nil, !automatic { send(.start(config)); return status() }
         guard !isActive else { return failure("guard_already_active", "a guard is already active") }
         // Set everything up first. If a part fails, undo it and refuse: the Mac
         // is then exactly as before, and a remote user is not locked out.
@@ -261,6 +286,11 @@ final class GuardController {
         }
         guard unseen else { return }
         FileHandle.standardError.write(Data("[guiport] guard: key press hidden by secure input\n".utf8))
+        touched()
+    }
+
+    private func touched() {
+        if machine.state == .guarded { lastTouch = Self.now() }
         send(.foreignInput)
     }
 
@@ -306,7 +336,7 @@ final class GuardController {
         }
         Self.afterCallback {
             $0.logForeignInput(type: type, pid: descriptor.sourcePID)
-            $0.send(.foreignInput)
+            $0.touched()
         }
         return false
     }

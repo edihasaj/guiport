@@ -34,6 +34,40 @@ final class GuardTests: XCTestCase {
         XCTAssertEqual(m.deadline, 3610)
     }
 
+    func testAnAutomaticSessionLocksWhenNoCommandComes() {
+        var m = GuardMachine()
+        _ = m.handle(.start(try! GuardConfig(maxMinutes: 480, idle: 300)), now: 0)
+        XCTAssertEqual(m.handle(.tick(now: 299), now: 299), [])
+        _ = m.handle(.activity, now: 299)
+        XCTAssertEqual(m.handle(.tick(now: 598), now: 598), [])
+        XCTAssertEqual(m.handle(.tick(now: 599), now: 599), [.lockNow(reason: "idle")])
+        _ = m.handle(.sessionLocked, now: 600)
+        XCTAssertNil(m.idle)
+        start(&m, at: 700)
+        XCTAssertEqual(m.handle(.tick(now: 2000), now: 2000), [], "an explicit guard has no idle limit")
+    }
+
+    func testAnExplicitStartTakesOverAnAutomaticSession() {
+        var m = GuardMachine()
+        _ = m.handle(.start(try! GuardConfig(maxMinutes: 480, idle: 300)), now: 0)
+        XCTAssertEqual(m.handle(.start(try! GuardConfig(maxMinutes: 60)), now: 10), [])
+        XCTAssertEqual(m.deadline, 3610)
+        XCTAssertEqual(m.handle(.tick(now: 1000), now: 1000), [])
+        guard case .reject = m.handle(.start(try! GuardConfig(maxMinutes: 60)), now: 20).first else { return XCTFail("one explicit guard at a time") }
+    }
+
+    func testAgentsWaitAfterAPersonTouchedTheMac() {
+        func blocks(_ touch: TimeInterval?, _ hardware: TimeInterval, _ own: TimeInterval?) -> Bool {
+            PersonPresence.blocksUnlock(sinceTouch: touch, sinceHardwareInput: hardware, sinceOwnInput: own)
+        }
+        XCTAssertTrue(blocks(5, 90_000, nil), "a touch that locked the guard")
+        XCTAssertTrue(blocks(nil, 5, nil), "typing at the lock screen")
+        XCTAssertTrue(blocks(nil, 5, 60), "a person typed after guiport did")
+        XCTAssertFalse(blocks(nil, 5, 5), "guiport's own typing")
+        XCTAssertFalse(blocks(120, 120, nil))
+        XCTAssertFalse(blocks(nil, 90_000, nil))
+    }
+
     func testMaxTimeExpires() {
         var m = GuardMachine(); start(&m)
         XCTAssertEqual(m.handle(.tick(now: 3599), now: 3599), [])

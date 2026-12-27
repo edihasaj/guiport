@@ -47,19 +47,8 @@ struct GuardCommand: AsyncParsableCommand {
                                    message: "Accessibility permission required for the guard event tap",
                                    hint: "Grant Accessibility to guiport, then retry `guiport guard start`.")
             }
-            var reply = try SessionBridge.sendReturning(["op": "guard_start", "maxMinutes": maxMinutes, "unlock": unlocking])
-            if unlocking {
-                // The daemon gives up by itself before this does.
-                let deadline = Date().addingTimeInterval(45)
-                while reply["unlock"] as? String == "unlocking", Date() < deadline {
-                    try await Task.sleep(nanoseconds: 100_000_000)
-                    reply = try SessionBridge.sendReturning(["op": "guard_status"])
-                }
-                guard reply["guarded"] as? Bool == true else {
-                    throw GuiportError(code: (reply["unlock_code"] ?? reply["code"]) as? String ?? "unlock_failed",
-                                       message: (reply["unlock_error"] ?? reply["error"]) as? String ?? "the Mac could not be unlocked")
-                }
-            }
+            let reply = unlocking ? try UnlockSession.start(maxMinutes: maxMinutes, automatic: false)
+                : try SessionBridge.sendReturning(["op": "guard_start", "maxMinutes": maxMinutes])
             GuardEmit.print(reply, pretty: output.pretty)
             #else
             throw GuiportError(code: "unsupported", message: "guard is macOS-only")

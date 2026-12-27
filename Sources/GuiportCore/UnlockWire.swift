@@ -23,6 +23,8 @@ public enum UnlockWire {
         case notConsoleUser = "unlock_not_console_user"
         case screenSharingOff = "unlock_screen_sharing_off"
         case passwordRefused = "unlock_password_refused"
+        /// Only from the daemon, before it asks the helper.
+        case personPresent = "unlock_person_present"
         case failed = "unlock_failed"
 
         public var message: String {
@@ -35,6 +37,7 @@ public enum UnlockWire {
             case .notConsoleUser: return "another user is logged in at the screen"
             case .screenSharingOff: return "Screen Sharing is off; turn it on in System Settings > General > Sharing"
             case .passwordRefused: return "macOS refused the saved password; run `sudo guiport unlock setup` again"
+            case .personPresent: return "somebody has just used this Mac; agents may unlock it 2 minutes after the last touch"
             case .failed: return "the Mac could not be unlocked; the unlock helper's log has the reason"
             }
         }
