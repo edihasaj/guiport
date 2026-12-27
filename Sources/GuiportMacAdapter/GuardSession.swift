@@ -83,6 +83,9 @@ public enum GuardEventTag {
     nonisolated(unsafe) private static var count: UInt32 = 0
     private static func countKeyDown() { countLock.withLock { count &+= 1 } }
     nonisolated(unsafe) private static var lastTag: TimeInterval?
+    /// A daemon that starts again does not know what the one before it posted,
+    /// and would take that for a person. So its start counts as its own input.
+    static func daemonStarted() { countLock.withLock { lastTag = ProcessInfo.processInfo.systemUptime } }
     /// Seconds since this process last posted input.
     static var sinceLastTag: TimeInterval? { countLock.withLock { lastTag }.map { ProcessInfo.processInfo.systemUptime - $0 } }
     static var keyDownCount: UInt32 { countLock.withLock { count } }

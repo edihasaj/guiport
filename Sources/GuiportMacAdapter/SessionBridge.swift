@@ -279,6 +279,7 @@ public enum SessionBridge {
     /// execute it locally (this process is in Aqua, so events land). Blocks.
     @MainActor
     public static func runDaemon() throws {
+        GuardEventTag.daemonStarted()
         // When guiport auto-spawned us (no LaunchAgent), detach from the parent
         // CLI's process group + controlling terminal so we outlive it, and ignore
         // the SIGHUP its exit would otherwise send. The Aqua (Mach bootstrap /
