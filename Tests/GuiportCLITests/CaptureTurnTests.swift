@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 import GuiportCore
+import ScreenCaptureKit
 import XCTest
 
 @testable import GuiportMacAdapter
@@ -49,6 +50,53 @@ final class CaptureTurnTests: XCTestCase {
             }
             XCTFail("expected a timeout")
         } catch { XCTAssertEqual((error as? GuiportError)?.code, "capture_timeout") }
+    }
+
+    func testAStopRequestEndsTheWaitAtOnce() async {
+        let started = Date()
+        do {
+            try await CaptureTurn.answered(within: 30, unless: { Date().timeIntervalSince(started) > 0.2 }) {
+                _ = await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
+            }
+            XCTFail("expected a stop")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+        let held = CaptureTurn(path: path)
+        defer { held.end() }
+        CaptureTurn(path: path, patience: 30, unless: { true }).end()
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
+    /// A picture taken by another guiport process ended a running stream.
+    func testAStreamReconnectsOnlyWhenTheConnectionWasDropped() throws {
+        guard #available(macOS 15.0, *) else { throw XCTSkip("needs macOS 15") }
+        func stream(_ code: SCStreamError.Code) -> Error { NSError(domain: SCStreamErrorDomain, code: code.rawValue) }
+        XCTAssertTrue(LiveCapture.isDroppedConnection(stream(.failedApplicationConnectionInterrupted), hasRun: false))
+        XCTAssertTrue(LiveCapture.isDroppedConnection(CaptureTurn.noAnswer(after: 10), hasRun: false))
+        XCTAssertTrue(LiveCapture.isDroppedConnection(stream(.userDeclined), hasRun: true))
+        XCTAssertFalse(LiveCapture.isDroppedConnection(stream(.userDeclined), hasRun: false), "no permission")
+        XCTAssertFalse(LiveCapture.isDroppedConnection(stream(.userStopped), hasRun: true), "a person stopped it")
+        XCTAssertFalse(LiveCapture.isDroppedConnection(stream(.systemStoppedStream), hasRun: true))
+        XCTAssertFalse(LiveCapture.isDroppedConnection(GuiportError(code: "no_window", message: ""), hasRun: true))
+        XCTAssertFalse(LiveCapture.isDroppedConnection(NSError(domain: "other", code: -3805), hasRun: true))
+    }
+
+    /// A late frame used to be able to replace the news that the stream ended.
+    func testNothingFollowsTheEndOfAStream() async throws {
+        guard #available(macOS 14.0, *) else { throw XCTSkip("needs macOS 14") }
+        func stream() -> SCStream { SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil) }
+        let receiver = FrameReceiver(), old = stream(), new = stream()
+        let lost = NSError(domain: SCStreamErrorDomain, code: -3805)
+        receiver.follow(old)
+        receiver.stream(new, didStopWithError: lost)
+        XCTAssertTrue(receiver.isFollowing(old), "news of another stream does not count")
+        receiver.stream(old, didStopWithError: lost)
+        XCTAssertFalse(receiver.isFollowing(old), "later frames are ignored")
+        receiver.finish()
+        var ended: [SCStream] = []
+        for await case .ended(_, let stream) in receiver.events { ended.append(stream) }
+        XCTAssertEqual(ended.count, 1)
+        XCTAssertTrue(ended.first === old)
     }
 
     /// Otherwise an unattended Mac gets a System Settings window and the agent

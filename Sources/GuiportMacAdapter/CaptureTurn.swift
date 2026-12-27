@@ -11,13 +11,14 @@ final class CaptureTurn {
     static let patience: TimeInterval = 25
     private var fd: Int32
 
-    init(path: String = SessionBridge.guiportDir + "/capture.lock", patience: TimeInterval = CaptureTurn.patience) {
+    init(path: String = SessionBridge.guiportDir + "/capture.lock", patience: TimeInterval = CaptureTurn.patience,
+         unless stopped: () -> Bool = { false }) {
         try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
                                                  withIntermediateDirectories: true)
         fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return }
         let end = Date().addingTimeInterval(patience)
-        while flock(fd, LOCK_EX | LOCK_NB) != 0, Date() < end { usleep(20_000) }
+        while flock(fd, LOCK_EX | LOCK_NB) != 0, Date() < end, !stopped() { usleep(20_000) }
     }
 
     func end() {
@@ -42,9 +43,10 @@ final class CaptureTurn {
                      hint: "Run the command again.")
     }
 
-    /// Fails when `work` takes longer than `limit`. Not a task group: that would
-    /// wait for a call that never returns.
-    static func answered<T>(within limit: TimeInterval = answerLimit, _ work: @escaping () async throws -> T) async throws -> T {
+    /// Fails when `work` takes longer than `limit` or the caller wants to stop.
+    /// Not a task group: that would wait for a call that never returns.
+    static func answered<T>(within limit: TimeInterval = answerLimit, unless stopped: (@Sendable () -> Bool)? = nil,
+                            _ work: @escaping () async throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             let answer = FirstAnswer(continuation)
             let work = UncheckedWork(run: work)
@@ -52,6 +54,7 @@ final class CaptureTurn {
                 do { answer.give(.success(try await work.run())) } catch { answer.give(.failure(error)) }
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + limit) { answer.give(.failure(noAnswer(after: limit))) }
+            if let stopped { answer.watch(stopped) }
         }
     }
 
@@ -61,6 +64,13 @@ final class CaptureTurn {
         private let lock = NSLock()
         private var continuation: CheckedContinuation<T, Error>?
         init(_ continuation: CheckedContinuation<T, Error>) { self.continuation = continuation }
+        /// Until there is an answer.
+        func watch(_ stopped: @escaping @Sendable () -> Bool) {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) {
+                if stopped() { self.give(.failure(CancellationError())) } else if self.isWaiting { self.watch(stopped) }
+            }
+        }
+        private var isWaiting: Bool { lock.lock(); defer { lock.unlock() }; return continuation != nil }
         func give(_ result: Result<T, Error>) {
             lock.lock()
             let waiting = continuation
