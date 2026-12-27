@@ -255,10 +255,15 @@ final class GuardController {
             CGEvent.tapEnable(tap: tap, enable: true)
         }
         deadlineTimer = every(1, repeats: true) { $0.tick() }
-        // Counting starts now, not at the first timer tick.
+        // Counting starts now, not at the first timer tick. Right after an unlock
+        // the session count still gains the password's keys. The hardware count
+        // never does, so a person at the keyboard is noticed at once.
+        let now = Self.now()
         for level in Self.keyCounters {
             let system = Self.keyDownCount(level)
-            keyDetectors[level] = UnseenKeyDetector(system: system, posted: GuardEventTag.keyDownCount, now: Self.now())
+            let late = unlocker.phase == .unlocking && level != .hidSystemState
+            keyDetectors[level] = UnseenKeyDetector(system: system, posted: GuardEventTag.keyDownCount, now: now,
+                                                    lateUntil: late ? now + UnseenKeyDetector.unlockSettle : -.infinity)
         }
         keyTimer = every(0.1, repeats: true) { $0.checkForUnseenKeys() }
         return tapsEnabled

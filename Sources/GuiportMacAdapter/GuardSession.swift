@@ -13,11 +13,11 @@ public enum GuardSession {
     public static func state() -> SessionState { isLocked() ? .locked : .unlocked }
 }
 
-enum LockedGate {
+public enum LockedGate {
     /// Before any permission prompt (e.g. find-text must not open System
     /// Settings when the session is merely locked). Where the owner has set up
     /// unlocking, the daemon unlocks and covers the Mac first.
-    static func ensureUnlocked() throws {
+    public static func ensureUnlocked() throws {
         let locked = GuardSession.isLocked()
         if SessionBridge.isDaemon || !UnlockSession.isSetUp {
             if locked { throw GuiportError.screenLocked() }

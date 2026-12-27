@@ -199,18 +199,29 @@ public struct UnseenKeyDetector: Sendable {
     /// Quiet time after which posted keys must have been counted by macOS.
     /// Starting over then keeps a lost press from hiding a person's.
     public static let settle: TimeInterval = 1
+    /// macOS adds the keys that guiport's own unlock typed to its session count
+    /// late: 0.2 seconds after the unlock was measured.
+    public static let unlockSettle: TimeInterval = 2
+    private let lateUntil: TimeInterval
     private var systemBase: UInt32
     private var postedBase: UInt32
     private var lastPosted: UInt32
     private var lastPostedAt: TimeInterval
 
-    public init(system: UInt32, posted: UInt32, now: TimeInterval) {
+    /// `lateUntil`: until then, presses that guiport did not post are late ones
+    /// from its own unlock. Use it only for a counter that includes those.
+    public init(system: UInt32, posted: UInt32, now: TimeInterval, lateUntil: TimeInterval = -.infinity) {
+        self.lateUntil = lateUntil
         systemBase = system; postedBase = posted; lastPosted = posted; lastPostedAt = now
     }
 
     /// True when a key was pressed that guiport did not post.
     public mutating func check(system: UInt32, posted: UInt32, now: TimeInterval) -> Bool {
-        if system &- systemBase > posted &- postedBase { return true }
+        let counted = system &- systemBase, own = posted &- postedBase
+        if counted > own {
+            guard now < lateUntil else { return true }
+            systemBase &+= counted - own
+        }
         if posted != lastPosted { lastPosted = posted; lastPostedAt = now }
         if now - lastPostedAt >= Self.settle { systemBase = system; postedBase = posted }
         return false
