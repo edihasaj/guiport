@@ -138,7 +138,7 @@ enum GuiSession {
     /// has replaced the version this agent was started from.
     static func program(for arguments: [String], own: String) -> String {
         let installed = CaptureHelper.installed(insteadOf: own).flatMap { access($0, X_OK) == 0 ? $0 : nil }
-        let program = installed ?? own
+        let program = RecordingApp.program(for: installed ?? own) ?? installed ?? own
         guard Responsibility.subcommand(of: arguments) == "stream" else { return program }
         return AppPrograms.forStreams(from: program) ?? program
     }

@@ -294,6 +294,8 @@ OCR-found bounds drift across font/scale changes, so prefer AX selectors for rep
 - **Accessibility** — required for AX tree + input events.
 - **Screen Recording** — required for `screenshot` and screenshot-on-failure artifacts
   (`GUIPORT_FAILURE_SCREENSHOT=0` turns those off).
+  guiport records from its own copy, `~/.guiport/app/guiport.app`, so that macOS does
+  not ask again after every update. `GUIPORT_RECORD_IN_PLACE=1` turns the copy off.
 
 Run `guiport doctor` to check status and get System Settings deep links.
 Run `guiport doctor --fix` to trigger the missing permission prompts. For source

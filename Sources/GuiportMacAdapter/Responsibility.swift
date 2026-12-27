@@ -64,7 +64,8 @@ public enum Responsibility {
             GuiSession.warnAboutMissingAgent()
         }
         guard let ownPath = Bundle.main.executablePath else { return nil }
-        let program = sub == "stream" ? AppPrograms.forStreams(from: ownPath) ?? ownPath : ownPath
+        let program = sub == "stream"
+            ? AppPrograms.forStreams(from: CaptureHelper.recorder(at: ownPath) ?? ownPath) ?? ownPath : ownPath
         // stdio inherited by default (no file actions) → transparent passthrough.
         var pid: pid_t = 0
         return spawnDisclaimed(program, arguments, pid: &pid) == 0 ? .child(pid) : nil
