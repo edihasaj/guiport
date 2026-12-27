@@ -409,6 +409,9 @@ with `guiport guard stop`. `guiport guard start --unlock` opens it for a fixed
 time instead. After a person touches the Mac, agents wait two minutes before
 they can unlock it.
 
+Over SSH, macOS may ask on that Mac whether `sshd-session` may record the screen.
+Answer it once: while the dialog is in front, no other app can come forward.
+
 The password stays on that Mac in a file only root can read. After a restart
 somebody has to log in once. Passwords need 1 to 63 characters from the US
 keyboard. [SECURITY.md](SECURITY.md) explains the risks and
