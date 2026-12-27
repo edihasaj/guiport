@@ -77,11 +77,11 @@ meanwhile share that unlock.
   (`PersonPresence`, code `unlock_person_present`). Otherwise the next command
   would open the Mac again under their hands. Key presses and clicks are read
   from the hardware counters, which Screen Sharing input does not change.
+  guiport's own input does, so the daemon keeps the time of its last input in
+  `~/.guiport/last-input`, also across restarts.
 - macOS adds the password's keys to its session key count late. For two seconds
   after an unlock, the guard's check for hidden key presses therefore ignores
   extra presses in that count. It still reads the hardware count at once.
-  guiport's own input does, so the daemon keeps the time of its last input in
-  `~/.guiport/last-input`, also across restarts.
 
 ## Files
 
