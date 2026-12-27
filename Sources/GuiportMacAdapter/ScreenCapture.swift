@@ -27,7 +27,8 @@ enum ScreenCapture {
             // SCShareableContent listing does NOT require Screen Recording and so
             // never triggers the TCC prompt or enrols the binary. SCScreenshotManager
             // capture does. Errors are swallowed — this is best-effort.
-            _ = try? captureDisplay(CGMainDisplayID(), scale: 1.0)
+            // In this process: it is the one that waits for the person's answer.
+            _ = try? captureInProcess(.display(CGMainDisplayID()), scale: 1.0)
         } else {
             _ = CGDisplayCreateImage(CGMainDisplayID())
         }
@@ -53,7 +54,7 @@ enum ScreenCapture {
     /// Capture a full display by its `CGDirectDisplayID`.
     static func captureDisplay(_ displayID: CGDirectDisplayID, scale: CGFloat) throws -> CGImage {
         if #available(macOS 14.0, *) {
-            return try CaptureTurn.take { try runBlocking { try await captureDisplaySCK(displayID, scale: scale) } }
+            return try CaptureHelper.capture(.display(displayID), scale: scale)
         }
         guard let image = CGDisplayCreateImage(displayID) else {
             throw GuiportError(code: "capture_failed",
@@ -66,7 +67,7 @@ enum ScreenCapture {
     /// Capture a single window by its `CGWindowID`.
     static func captureWindow(_ windowID: CGWindowID, scale: CGFloat) throws -> CGImage {
         if #available(macOS 14.0, *) {
-            return try CaptureTurn.take { try runBlocking { try await captureWindowSCK(windowID, scale: scale) } }
+            return try CaptureHelper.capture(.window(windowID), scale: scale)
         }
         let opts: CGWindowImageOption = [.boundsIgnoreFraming, .bestResolution]
         guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, windowID, opts) else {
@@ -78,6 +79,21 @@ enum ScreenCapture {
     }
 
     // MARK: - ScreenCaptureKit (macOS 14+)
+
+    /// Connects this process to the capture service. Everything but the capture
+    /// helper goes through `CaptureHelper.capture`.
+    static func captureInProcess(_ source: CaptureHelper.Source, scale: CGFloat,
+                                 timeout: TimeInterval = CaptureTurn.answerLimit) throws -> CGImage {
+        guard #available(macOS 14.0, *) else {
+            throw GuiportError(code: "capture_failed", message: "ScreenCaptureKit needs macOS 14")
+        }
+        return try runBlocking(timeout: timeout) {
+            switch source {
+            case .display(let id): return try await captureDisplaySCK(id, scale: scale)
+            case .window(let id): return try await captureWindowSCK(id, scale: scale)
+            }
+        }
+    }
 
     @available(macOS 14.0, *)
     private static func captureDisplaySCK(_ displayID: CGDirectDisplayID, scale: CGFloat) async throws -> CGImage {
