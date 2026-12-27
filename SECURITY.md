@@ -45,7 +45,12 @@ Limits, stated plainly:
   **reach the focused app** before the lock. `guiport guard status` reports
   `secure_input`.
 - Media, brightness and other system keys are not refused.
-- Clicks, keys and scrolling count as a touch from any source, including
+- Input that skips event taps is not seen: Voice Control and Siri, programs that
+  post events straight to one app (`CGEventPostToPid`) or use Accessibility
+  actions, and devices an app reads by itself, such as game controllers.
+- If macOS turns the taps off because the Mac stalls, input can pass until they
+  are back on, at most about a second. A second loss within 5 seconds locks.
+- Clicks, keys, scrolling and trackpad gestures count as a touch from any source, including
   remote-control tools. A bare pointer move locks only when it comes from
   hardware; one posted by another program, such as a keep-awake helper, is
   refused without locking.

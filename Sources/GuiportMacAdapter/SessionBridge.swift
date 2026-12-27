@@ -430,7 +430,15 @@ public enum SessionBridge {
             }
             let operation = (op["op"] as? String) ?? "activity"
             if operation.hasPrefix("guard_") {
+                // The guard counts key presses from its start, so guiport must
+                // not be halfway through typing then.
+                let starting = operation == "guard_start"
+                if starting, !inputLock.lock(before: Date().addingTimeInterval(2)) {
+                    throw GuiportError(code: "guard_busy", message: "guiport is still typing; try again when it is done")
+                }
+                if starting { usleep(50_000) } // let macOS count the last key
                 reply = Self.onMain { GuardController.shared.handleOp(op) }
+                if starting { inputLock.unlock() }
                 // reply already carries ok/code/error; skip overlay/input below.
                 if var out = try? JSONSerialization.data(withJSONObject: reply) {
                     out.append(0x0A)

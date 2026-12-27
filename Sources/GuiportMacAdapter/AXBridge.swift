@@ -42,7 +42,7 @@ enum AXBridge {
             name: target.name,
             bundleId: target.bundleId,
             pid: target.pid,
-            active: NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
+            active: Activation.isFrontmost(pid: target.pid),
             windowCount: windowCount(pid: target.pid)
         )
 

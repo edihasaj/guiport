@@ -35,7 +35,7 @@ public enum GuardEventTag {
     }
     private static let countLock = NSLock()
     nonisolated(unsafe) private static var count: UInt32 = 0
-    static func countKeyDown() { countLock.withLock { count &+= 1 } }
+    private static func countKeyDown() { countLock.withLock { count &+= 1 } }
     static var keyDownCount: UInt32 { countLock.withLock { count } }
     public static func isTagged(_ event: CGEvent) -> Bool {
         event.getIntegerValueField(.eventSourceUserData) == Self.userData

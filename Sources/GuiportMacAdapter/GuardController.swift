@@ -175,22 +175,32 @@ final class GuardController {
         .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged,
         .otherMouseDown, .otherMouseUp, .otherMouseDragged,
     ]
+    /// Trackpad gestures reach event taps too, but have no `CGEventType` name.
+    private static let watchedGestures: [NSEvent.EventType] = [
+        .gesture, .magnify, .swipe, .rotate, .smartMagnify, .quickLook, .pressure, .directTouch,
+    ]
 
     /// Two taps: local devices enter at the HID level, but Screen Sharing posts
     /// its input at the session level, which a HID tap never sees.
     private func startTap() -> Bool {
         stopTap()
-        let mask = Self.watchedEvents.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+        let types = Self.watchedEvents.map { UInt64($0.rawValue) } + Self.watchedGestures.map { UInt64($0.rawValue) }
+        let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1) }
         for location in [CGEventTapLocation.cghidEventTap, .cgSessionEventTap] {
             guard let tap = CGEvent.tapCreate(tap: location, place: .headInsertEventTap, options: .defaultTap,
-                                              eventsOfInterest: mask, callback: guardTapCallback, userInfo: nil),
-                  let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return false }
+                                              eventsOfInterest: mask, callback: guardTapCallback, userInfo: nil)
+            else { return false }
+            guard let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { CFMachPortInvalidate(tap); return false }
             taps.append((tap, source))
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
             CGEvent.tapEnable(tap: tap, enable: true)
         }
         deadlineTimer = every(1, repeats: true) { $0.tick() }
-        keyDetectors = [:]
+        // Counting starts now, not at the first timer tick.
+        for level in Self.keyCounters {
+            let system = Self.keyDownCount(level)
+            keyDetectors[level] = UnseenKeyDetector(system: system, posted: GuardEventTag.keyDownCount, now: Self.now())
+        }
         keyTimer = every(0.1, repeats: true) { $0.checkForUnseenKeys() }
         return tapsEnabled
     }
@@ -206,14 +216,17 @@ final class GuardController {
         send(.tick(now: Self.now()))
     }
 
+    private static let keyCounters: [CGEventSourceStateID] = [.hidSystemState, .combinedSessionState]
+    private static func keyDownCount(_ level: CGEventSourceStateID) -> UInt32 {
+        CGEventSource.counterForEventType(level, eventType: .keyDown)
+    }
+
     private func checkForUnseenKeys() {
         guard machine.state == .guarded else { return }
         var unseen = false
-        for level in [CGEventSourceStateID.hidSystemState, .combinedSessionState] {
-            let system = CGEventSource.counterForEventType(level, eventType: .keyDown)
-            let posted = GuardEventTag.keyDownCount, now = Self.now()
-            if keyDetectors[level]?.check(system: system, posted: posted, now: now) == true { unseen = true }
-            if keyDetectors[level] == nil { keyDetectors[level] = UnseenKeyDetector(system: system, posted: posted, now: now) }
+        for level in Self.keyCounters {
+            let system = Self.keyDownCount(level) // before guiport's own count
+            if keyDetectors[level]?.check(system: system, posted: GuardEventTag.keyDownCount, now: Self.now()) == true { unseen = true }
         }
         guard unseen else { return }
         FileHandle.standardError.write(Data("[guiport] guard: key press hidden by secure input\n".utf8))
@@ -227,14 +240,16 @@ final class GuardController {
             CFMachPortInvalidate(port)
         }
         taps = []
+        lockTimer?.invalidate(); lockTimer = nil
         deadlineTimer?.invalidate(); deadlineTimer = nil
         keyTimer?.invalidate(); keyTimer = nil
     }
 
-    /// Turn the tap back on once. Failing, or a second loss within 5 seconds,
-    /// means input can no longer be refused reliably.
+    /// Turn the taps back on once. Failing, or a second loss within 5 seconds,
+    /// means input can no longer be refused reliably. One stall turns off both
+    /// taps and reports each, so a report that finds them on again is old news.
     private func recoverTap() {
-        guard !taps.isEmpty else { return }
+        guard !taps.isEmpty, !tapsEnabled else { return }
         let now = Self.now()
         let repeated = lastTapReenableAt.map { now - $0 < 5 } ?? false
         lastTapReenableAt = now
@@ -244,27 +259,34 @@ final class GuardController {
 
     /// Returns whether the event may continue to apps.
     fileprivate func allow(type: CGEventType, event: CGEvent) -> Bool {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { recoverTap(); return true }
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            Self.afterCallback { $0.recoverTap() }
+            return true
+        }
         guard isActive else { return true }
         let descriptor = GuardEventDescriptor(tagged: GuardEventTag.isTagged(event), sourcePID: GuardEventTag.sourcePID(event),
                                               isPointerMove: type == .mouseMoved)
         switch classifyGuardEvent(descriptor, ownPID: getpid()) {
         case .passThrough: return true
-        case .swallow:
-            if type == .keyDown { GuardEventTag.countKeyDown() }
-            return false
+        // Not counted as guiport's: macOS does not count a key press that the
+        // hardware-level tap refuses (measured on macOS 27.3).
+        case .swallow: return false
         case .swallowAndLock: break
         }
-        // Lock from the run loop: this callback must return quickly or macOS
-        // disables the tap. The event is refused either way.
+        Self.afterCallback {
+            $0.logForeignInput(type: type, pid: descriptor.sourcePID)
+            $0.send(.foreignInput)
+        }
+        return false
+    }
+
+    /// Lock from the run loop: a tap callback must return quickly or macOS
+    /// disables the tap. The event itself is refused either way.
+    private static func afterCallback(_ work: @escaping @MainActor (GuardController) -> Void) {
         CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
-            MainActor.assumeIsolated {
-                GuardController.shared.logForeignInput(type: type, pid: descriptor.sourcePID)
-                GuardController.shared.send(.foreignInput)
-            }
+            MainActor.assumeIsolated { work(GuardController.shared) }
         }
         CFRunLoopWakeUp(CFRunLoopGetMain())
-        return false
     }
 
     /// Says what caused the lock: the kind of event and who sent it. Never

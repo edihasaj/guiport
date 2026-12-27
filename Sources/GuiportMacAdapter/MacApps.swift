@@ -43,7 +43,7 @@ enum AppRegistry {
             let hit = try AppResolution.resolve(candidates: candidates, name: name, windowTitle: windowTitle)
             return AppTarget(name: hit.name, bundleId: hit.bundleId, pid: hit.pid, windowTitleHint: windowTitle)
         } else {
-            guard let frontmost = NSWorkspace.shared.frontmostApplication else {
+            guard let frontmost = Activation.frontmostRunningApp() else {
                 throw GuiportError(code: "no_frontmost", message: "no frontmost app", hint: "specify --app")
             }
             return AppTarget(

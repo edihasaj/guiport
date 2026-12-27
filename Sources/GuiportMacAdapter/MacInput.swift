@@ -126,7 +126,7 @@ enum Input {
     /// inside its bundle, and finally the focused element's AXWebArea ancestry
     /// (browsers and anything not caught by the first two).
     private static func focusedContextIsWebOrElectron() -> Bool {
-        if let app = NSWorkspace.shared.frontmostApplication {
+        if let app = Activation.frontmostRunningApp() {
             if let bundleID = app.bundleIdentifier, knownWebApps.contains(bundleID) {
                 return true
             }
@@ -291,7 +291,7 @@ enum Input {
     /// window a brief beat to come forward so the click lands on it.
     private static func activateIfNeeded(_ pid: Int32?) {
         guard let pid, pid != 0,
-              NSWorkspace.shared.frontmostApplication?.processIdentifier != pid,
+              !Activation.isFrontmost(pid: pid),
               let running = NSRunningApplication(processIdentifier: pid) else { return }
         running.activate(options: [])
         usleep(40_000)
