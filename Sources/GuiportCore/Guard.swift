@@ -24,14 +24,35 @@ public extension GuiportError {
 public struct GuardConfig: Equatable, Sendable {
     public static let defaultMaxMinutes = 60
     public static let maxMaxMinutes = 480
+    /// An automatic session ends this long after the last guiport command.
+    public static let automaticIdle: TimeInterval = 300
     public let maxMinutes: Int
-    public init(maxMinutes: Int = defaultMaxMinutes) throws {
+    /// Lock after this many seconds without a command; `nil`: only at the limit.
+    public let idle: TimeInterval?
+    public init(maxMinutes: Int = defaultMaxMinutes, idle: TimeInterval? = nil) throws {
         guard (1...Self.maxMaxMinutes).contains(maxMinutes) else {
             throw GuiportError(code: "guard_bad_max_minutes",
                                message: "--max-minutes must be between 1 and \(Self.maxMaxMinutes)",
                                hint: "Use a value between 1 and \(Self.maxMaxMinutes); the default is \(Self.defaultMaxMinutes).")
         }
         self.maxMinutes = maxMinutes
+        self.idle = idle
+    }
+}
+
+/// After a person touched the Mac, agents may not unlock it for a while:
+/// otherwise the next command would open it again under their hands.
+public enum PersonPresence {
+    public static let pause: TimeInterval = 120
+
+    /// Ages in seconds. macOS counts what guiport posts as hardware input too,
+    /// so input no newer than guiport's own last event does not count.
+    public static func blocksUnlock(sinceTouch: TimeInterval?, sinceHardwareInput: TimeInterval, sinceOwnInput: TimeInterval?) -> Bool {
+        if let sinceTouch, sinceTouch < pause { return true }
+        guard sinceHardwareInput < pause else { return false }
+        guard let sinceOwnInput else { return true }
+        // The daemon records its own input once a second.
+        return sinceHardwareInput < sinceOwnInput - 2
     }
 }
 
@@ -48,6 +69,7 @@ public enum GuardEffect: Equatable, Sendable {
 
 public enum GuardEvent: Equatable, Sendable {
     case start(GuardConfig)
+    case activity
     case tick(now: TimeInterval)
     case foreignInput
     case tapDisabled(reEnabled: Bool)
@@ -66,22 +88,33 @@ public struct GuardMachine: Equatable, Sendable {
     public private(set) var state: GuardState = .idle
     public private(set) var startedAt: TimeInterval?
     public private(set) var deadline: TimeInterval?
+    /// Set for an automatic session.
+    public private(set) var idle: TimeInterval?
+    private var lastActivity: TimeInterval = 0
 
     public init() {}
 
     public mutating func handle(_ event: GuardEvent, now: TimeInterval) -> [GuardEffect] {
         switch event {
         case .start(let cfg):
-            guard state == .idle else {
+            // An explicit start takes over a session a command has opened.
+            guard state == .idle || (state == .guarded && idle != nil && cfg.idle == nil) else {
                 return [.reject(code: "guard_already_active", message: "a guard is already active")]
             }
             state = .guarded
             startedAt = now
             deadline = now + TimeInterval(cfg.maxMinutes * 60)
+            idle = cfg.idle
+            lastActivity = now
+            return []
+        case .activity:
+            lastActivity = now
             return []
         case .tick:
-            guard state == .guarded, let d = deadline, now >= d else { return [] }
-            return lock("max_time")
+            guard state == .guarded, let d = deadline else { return [] }
+            if now >= d { return lock("max_time") }
+            if let idle, now - lastActivity >= idle { return lock("idle") }
+            return []
         case .foreignInput: return lock("foreign_input")
         case .tapDisabled(let reEnabled): return reEnabled ? [] : lock("tap_disabled")
         case .displayUncovered: return lock("display_uncovered")
@@ -110,7 +143,7 @@ public struct GuardMachine: Equatable, Sendable {
     }
 
     private mutating func release() -> [GuardEffect] {
-        state = .idle; startedAt = nil; deadline = nil
+        state = .idle; startedAt = nil; deadline = nil; idle = nil
         return [.stopWatchdogClean, .stopTap, .hideShield, .releasePowerAssertion]
     }
 

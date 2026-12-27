@@ -265,6 +265,8 @@ public enum SessionBridge {
         return value
     }
 
+    static func forgetGuardState() { guardActive = nil }
+
     /// Guard status when a daemon answers; nil when it does not (status
     /// must still print, just report guarded=false).
     public static func guardStatus() -> [String: Any]? {
@@ -277,6 +279,7 @@ public enum SessionBridge {
     /// execute it locally (this process is in Aqua, so events land). Blocks.
     @MainActor
     public static func runDaemon() throws {
+        GuardEventTag.daemonStarted()
         // When guiport auto-spawned us (no LaunchAgent), detach from the parent
         // CLI's process group + controlling terminal so we outlive it, and ignore
         // the SIGHUP its exit would otherwise send. The Aqua (Mach bootstrap /
@@ -458,6 +461,7 @@ public enum SessionBridge {
                 return nil
             }()
             OverlayHost.noteActivity(kind: kind, point: point)
+            Self.onMain { GuardController.shared.noteActivity() }
 
             // An "activity" op is overlay-only — no input to post.
             if operation == "activity" { throw EarlyOK() }

@@ -56,6 +56,8 @@ public enum LiveCapture {
             label: "guiport.stream-idle-stop", autoreleaseFrequency: .workItem))
         monitor.schedule(deadline: .now(), repeating: .milliseconds(100))
         monitor.setEventHandler {
+            // Also without new frames, a running stream is work.
+            if UnlockSession.isSetUp { UnlockSession.noteActivity() }
             if shouldStop(receiver.deliveredFrames) { receiver.finish() }
         }
         monitor.resume()
