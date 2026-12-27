@@ -8,7 +8,7 @@ import Security
 
 /// Manage the Aqua-session input agent — the LaunchAgent + daemon that lets a
 /// background process (coding agent, SSH shell, CI runner) deliver clicks and
-/// keystrokes to the on-screen GUI session.
+/// keystrokes to the on-screen GUI session, and take pictures of it.
 ///
 /// Run `guiport agent install` ONCE from a Terminal in the logged-in GUI
 /// session. After that, `guiport click/type/hotkey` invoked from any
@@ -16,7 +16,7 @@ import Security
 struct AgentCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "agent",
-        abstract: "Install/manage the Aqua-session input agent (lets background agents click on screen).",
+        abstract: "Install/manage the Aqua-session agent (lets background agents and SSH sessions click and take pictures).",
         subcommands: [Install.self, Uninstall.self, Status.self, Restart.self]
     )
 

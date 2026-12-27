@@ -77,6 +77,9 @@ enum CLI {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: bin)
         task.arguments = args
+        // A test build has no icon and no signature. A picture of a failed step
+        // makes macOS ask whether that build may record the screen.
+        task.environment = ProcessInfo.processInfo.environment.merging(["GUIPORT_FAILURE_SCREENSHOT": "0"]) { $1 }
         let outPipe = Pipe()
         let errPipe = Pipe()
         task.standardOutput = outPipe

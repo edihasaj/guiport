@@ -29,12 +29,16 @@ public struct DoctorReport: Encodable {
 public enum Doctor {
     public static func checkAll() -> DoctorReport {
         let a = Adapter.current
-        let checks: [DoctorReport.Check] = [
+        var checks: [DoctorReport.Check] = [
             checkOS(platform: a.platformName),
             checkAccessibility(adapter: a),
             checkScreenRecording(adapter: a),
             checkSession(adapter: a),
         ]
+        if let agent = a.agentState() {
+            checks.append(.init(name: "agent", ok: agent.problem == nil,
+                                detail: agent.problem?.message ?? "takes pictures for this session", hint: agent.problem?.hint))
+        }
         return DoctorReport(
             ok: checks.allSatisfy(\.ok),
             platform: a.platformName,

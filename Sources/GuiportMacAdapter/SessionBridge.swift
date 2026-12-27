@@ -120,10 +120,17 @@ public enum SessionBridge {
     /// probe (unlike `pingActivity`), used by `overlay status` — the socket file
     /// can linger after an idle-exit, so file existence alone isn't liveness.
     public static func isDaemonRunning() -> Bool {
-        guard FileManager.default.fileExists(atPath: socketPath) else { return false }
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        let fd = dial()
         guard fd >= 0 else { return false }
-        defer { close(fd) }
+        close(fd)
+        return true
+    }
+
+    /// Connects to the daemon. Returns -1 when none answers.
+    static func dial() -> Int32 {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return -1 }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let pathBytes = Array(socketPath.utf8)
@@ -133,12 +140,14 @@ public enum SessionBridge {
                 dst[min(pathBytes.count, 103)] = 0
             }
         }
-        let ok = withUnsafePointer(to: &addr) { ptr in
+        let connected = withUnsafePointer(to: &addr) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
                 connect(fd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        return ok == 0
+        if connected == 0 { return fd }
+        close(fd)
+        return -1
     }
 
     /// Human-readable reason input can't be delivered, for error hints.
@@ -154,31 +163,13 @@ public enum SessionBridge {
     /// Send one input op to the daemon and wait for its ack. Throws on a
     /// connection or op failure so callers surface a clear error.
     static func send(_ payload: [String: Any]) throws {
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        let fd = dial()
         guard fd >= 0 else {
-            throw GuiportError(code: "bridge_socket", message: "could not open agent socket")
-        }
-        defer { close(fd) }
-
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let pathBytes = Array(socketPath.utf8)
-        withUnsafeMutablePointer(to: &addr.sun_path) { raw in
-            raw.withMemoryRebound(to: CChar.self, capacity: 104) { dst in
-                for (i, b) in pathBytes.prefix(103).enumerated() { dst[i] = CChar(bitPattern: b) }
-                dst[min(pathBytes.count, 103)] = 0
-            }
-        }
-        let connected = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                connect(fd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard connected == 0 else {
             throw GuiportError(code: "bridge_connect",
                                message: "Aqua input agent not reachable",
                                hint: unreachableHint())
         }
+        defer { close(fd) }
 
         var data = try JSONSerialization.data(withJSONObject: payload)
         data.append(0x0A)
@@ -205,28 +196,12 @@ public enum SessionBridge {
     /// Like `send`, but returns the daemon's reply dictionary and preserves
     /// its error `code` (used by `guard start/stop/status`).
     public static func sendReturning(_ payload: [String: Any]) throws -> [String: Any] {
-        // Reuse the same socket dance as send(), surfacing the reply.
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw GuiportError(code: "bridge_socket", message: "could not open agent socket") }
-        defer { close(fd) }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let pathBytes = Array(socketPath.utf8)
-        withUnsafeMutablePointer(to: &addr.sun_path) { raw in
-            raw.withMemoryRebound(to: CChar.self, capacity: 104) { dst in
-                for (i, b) in pathBytes.prefix(103).enumerated() { dst[i] = CChar(bitPattern: b) }
-                dst[min(pathBytes.count, 103)] = 0
-            }
-        }
-        let connected = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                connect(fd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard connected == 0 else {
+        let fd = dial()
+        guard fd >= 0 else {
             throw GuiportError(code: "guard_daemon_unreachable",
                                message: "Aqua input agent not reachable", hint: unreachableHint())
         }
+        defer { close(fd) }
         // A daemon that hangs must not hang every command with it.
         var timeout = timeval(tv_sec: 3, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
@@ -348,6 +323,10 @@ public enum SessionBridge {
 
         FileHandle.standardError.write(Data("[guiport] agent-daemon listening on \(socketPath)\n".utf8))
 
+        // A client that leaves before its answer must not end the daemon: that
+        // would also lock a Mac that an agent is using.
+        signal(SIGPIPE, SIG_IGN)
+
         // Clear any stale Stop signal left by a previous run/crash so the daemon
         // starts in a clean, actionable state.
         Cancellation.clear()
@@ -358,7 +337,12 @@ public enum SessionBridge {
         let acceptThread = Thread {
             while true {
                 let client = accept(fd, nil, nil)
-                if client < 0 { continue }
+                if client < 0 {
+                    // Out of files, for example: trying again at once would keep
+                    // guard and unlock requests waiting.
+                    if errno != EINTR { usleep(50_000) }
+                    continue
+                }
                 // One slow action must not delay guard and status requests.
                 DispatchQueue.global(qos: .userInteractive).async {
                     autoreleasepool { handleClient(client) }
@@ -406,6 +390,40 @@ public enum SessionBridge {
 
     private final class ResultBox<T>: @unchecked Sendable { var value: T? }
 
+    /// Each capture keeps files and threads of the daemon until it ends.
+    final class CaptureCount: @unchecked Sendable {
+        static let limit = 24
+        private let lock = NSLock()
+        private var running = 0
+        func begin() -> Bool { lock.withLock { running < Self.limit ? { running += 1; return true }() : false } }
+        func end() { lock.withLock { running -= 1 } }
+    }
+    private static let captures = CaptureCount()
+
+    /// A stream runs for as long as its caller wants, so it gets its own thread
+    /// and connection.
+    private static func serveCapture(_ op: [String: Any], _ client: Int32) throws {
+        // Started by a terminal's guiport, it counts as that terminal and may
+        // end when idle. Only the installed agent belongs to guiport itself.
+        guard ProcessInfo.processInfo.environment["GUIPORT_DAEMON_AUTOSPAWN"] != "1" else {
+            throw GuiportError(code: "agent_not_installed", message: "the guiport agent is not installed")
+        }
+        guard captures.begin() else {
+            throw GuiportError(code: "agent_busy", message: "the guiport agent already runs \(CaptureCount.limit) captures",
+                               hint: "Stop a stream, then retry.")
+        }
+        let connection = fcntl(client, F_DUPFD_CLOEXEC, 0), own = currentBinaryPath()
+        guard connection >= 0 else {
+            captures.end()
+            throw GuiportError(code: "daemon_socket", message: "no free file descriptor")
+        }
+        Thread.detachNewThread {
+            defer { captures.end() }
+            GuiSession.serve(op, over: connection) { GuiSession.program(for: $0, own: own) }
+            close(connection)
+        }
+    }
+
     private static func handleClient(_ client: Int32) {
         // A stalled or malformed local client must not monopolize the daemon
         // or send an unlimited request. Synthetic input payloads are small.
@@ -433,6 +451,10 @@ public enum SessionBridge {
                 throw GuiportError(code: "daemon_parse", message: "bad request")
             }
             let operation = (op["op"] as? String) ?? "activity"
+            if operation == GuiSession.operation {
+                try serveCapture(op, client)
+                return
+            }
             if operation.hasPrefix("guard_") {
                 // The guard counts key presses from its start, so guiport must
                 // not be halfway through typing then.

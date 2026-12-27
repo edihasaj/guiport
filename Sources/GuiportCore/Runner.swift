@@ -449,6 +449,7 @@ public enum Runner {
             saved.append(p)
         }
         // screenshot
+        guard ProcessInfo.processInfo.environment["GUIPORT_FAILURE_SCREENSHOT"] != "0" else { return saved }
         if let appName, let target = try? Adapter.current.resolveApp(name: appName) {
             let p = "\(prefix)-screen.png"
             if (try? Adapter.current.captureScreenshot(target: target, to: p)) != nil { saved.append(p) }
