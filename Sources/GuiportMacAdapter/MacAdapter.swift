@@ -27,6 +27,8 @@ public struct MacAdapter: DesktopAdapter {
         ScreenCapture.enrol()
     }
 
+    public func agentState() -> AgentState? { GuiSession.isNeeded ? GuiSession.state() : nil }
+
     public func sessionState() -> SessionState {
         if GuardSession.isLocked() { return .locked }
         // Only the daemon owns guard state; ask it when a socket exists.

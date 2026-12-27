@@ -94,5 +94,6 @@ final class PluginCommandTests: XCTestCase {
         XCTAssertTrue(out.stdout.contains("\"passed\":false"), out.stdout)
         XCTAssertTrue(out.stdout.contains("\"action\":\"activate\""), out.stdout)
         XCTAssertTrue(out.stdout.contains("app_not_found"), out.stdout)
+        XCTAssertFalse(out.stdout.contains("-screen.png"), "tests must not record the screen")
     }
 }
