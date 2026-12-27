@@ -202,6 +202,9 @@ two seconds to finish after a stop condition; if blocked native/file/pipe I/O
 prevents cleanup, an independent guard exits with code 75. The macOS physical
 memory watchdog remains active throughout. No duration limit is imposed when
 `--seconds` is omitted.
+If macOS drops the capture connection, for example because another guiport
+process took a picture, the stream connects again by itself and keeps counting
+frames and time. After five losses in a row it ends with the error.
 The duration includes capture setup, so a very short limit can finish before
 the first frame arrives.
 

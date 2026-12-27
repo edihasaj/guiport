@@ -30,29 +30,38 @@ public enum LiveCapture {
             (request.target, request.fps, request.withOverlays, request.output, request.framesDir)
         try LockedGate.ensureUnlocked()
         try Doctor.ensureScreenRecordingOrThrow()
-        let turn = CaptureTurn()
-        defer { turn.end() }
-        let (filter, sourceRect, sourcePixels, scope) = try await CaptureTurn.answered {
-            try await contentFilter(target: target, withOverlays: withOverlays)
-        }
-        let dimensions = try StreamGeometry.dimensions(width: sourcePixels.width, height: sourcePixels.height)
-        let config = SCStreamConfiguration()
-        config.minimumFrameInterval = CMTime(seconds: 1 / fps, preferredTimescale: 600)
-        config.queueDepth = 3
-        config.showsCursor = false
-        config.pixelFormat = kCVPixelFormatType_32BGRA
-        config.width = dimensions.width
-        config.height = dimensions.height
-        if let sourceRect { config.sourceRect = sourceRect }
-        if scope == "window" { config.ignoreShadowsSingleWindow = true }
-
         let receiver = FrameReceiver()
-        let stream = SCStream(filter: filter, configuration: config, delegate: receiver)
-        try stream.addStreamOutput(receiver, type: .screen, sampleHandlerQueue: receiver.queue)
-        try await CaptureTurn.answered { try await stream.startCapture() }
-        turn.end()
-        var stopped = false
-        defer { if !stopped { Task { try? await stream.stopCapture() } } }
+        // The monitor below ends the frames when the caller wants to stop.
+        let isStopped: @Sendable () -> Bool = { receiver.isFinished || shouldStop(receiver.deliveredFrames) }
+        var policy = StreamReconnect(), hasRun = false
+        var connection: Connection?
+        defer { if let stream = connection?.stream { Task { try? await stream.stopCapture() } } }
+
+        /// Connects, also again after macOS dropped the connection. Returns
+        /// without one when the caller wants to stop.
+        func connect(after loss: Error?) async throws {
+            var loss = loss, ran = connection.map { ProcessInfo.processInfo.systemUptime - $0.since } ?? 0
+            connection = nil
+            while !isStopped() {
+                if let loss {
+                    // A locked Mac ends a stream for good. Never unlock it again here.
+                    guard isDroppedConnection(loss, hasRun: hasRun), !GuardSession.isLocked(),
+                          let delay = policy.delay(afterRunning: ran) else { throw loss }
+                    let until = ProcessInfo.processInfo.systemUptime + delay
+                    while ProcessInfo.processInfo.systemUptime < until, !isStopped() {
+                        try await Task.sleep(nanoseconds: 50_000_000)
+                    }
+                    if isStopped() { return }
+                }
+                do {
+                    connection = try await open(target: target, withOverlays: withOverlays, fps: fps,
+                                                receiver: receiver, isStopped: isStopped)
+                    hasRun = true
+                    return
+                } catch { loss = error; ran = 0 }
+            }
+        }
+
         var sequence = 0
         var archive = StreamArchiveBudget()
         // A static/minimized app may produce no frames. Wake the iterator when
@@ -67,8 +76,17 @@ public enum LiveCapture {
         }
         monitor.resume()
         defer { monitor.cancel() }
-        for try await (image, capturedAt) in receiver.images {
+        try await connect(after: nil)
+        for await event in receiver.events {
             if shouldStop(sequence) { break }
+            guard case .frame(let image, let capturedAt) = event else {
+                // Not for a stream that has been replaced meanwhile.
+                if case .ended(let error, let ended) = event, ended === connection?.stream {
+                    try await connect(after: error)
+                }
+                continue
+            }
+            guard let scope = connection?.scope else { continue }
             try autoreleasepool { try writeAtomically(image, to: output) }
             sequence += 1
             receiver.delivered(sequence)
@@ -85,8 +103,68 @@ public enum LiveCapture {
                                 scope: scope, capturedAt: capturedAt), sequence)
             if shouldStop(sequence) { break }
         }
-        try await stream.stopCapture()
-        stopped = true
+        if let stream = connection?.stream {
+            connection = nil
+            // Another process may have taken the connection just now. All frames
+            // are delivered, so that is no failure.
+            do { try await stream.stopCapture() } catch where isDroppedConnection(error, hasRun: true) {}
+        }
+    }
+
+    private struct Connection {
+        let stream: SCStream
+        let scope: String
+        let since: TimeInterval
+    }
+
+    private static func open(
+        target: AppTarget?, withOverlays: Bool, fps: Double, receiver: FrameReceiver, isStopped: @escaping @Sendable () -> Bool
+    ) async throws -> Connection {
+        let turn = CaptureTurn(unless: isStopped)
+        defer { turn.end() }
+        let (filter, sourceRect, sourcePixels, scope) = try await CaptureTurn.answered(unless: isStopped) {
+            try await contentFilter(target: target, withOverlays: withOverlays)
+        }
+        let dimensions = try StreamGeometry.dimensions(width: sourcePixels.width, height: sourcePixels.height)
+        let config = SCStreamConfiguration()
+        config.minimumFrameInterval = CMTime(seconds: 1 / fps, preferredTimescale: 600)
+        config.queueDepth = 3
+        config.showsCursor = false
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.width = dimensions.width
+        config.height = dimensions.height
+        if let sourceRect { config.sourceRect = sourceRect }
+        if scope == "window" { config.ignoreShadowsSingleWindow = true }
+
+        let stream = SCStream(filter: filter, configuration: config, delegate: receiver)
+        try stream.addStreamOutput(receiver, type: .screen, sampleHandlerQueue: receiver.queue)
+        receiver.follow(stream)
+        do {
+            try await CaptureTurn.answered(unless: isStopped) {
+                try await stream.startCapture()
+                // Given up on meanwhile: it would hold the connection.
+                if !receiver.isFollowing(stream) { try? await stream.stopCapture() }
+            }
+        } catch {
+            receiver.follow(nil)
+            throw error
+        }
+        return Connection(stream: stream, scope: scope, since: ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// macOS took the connection away or never answered. Not when a person or
+    /// macOS stopped the stream on purpose (`userStopped`, `systemStoppedStream`).
+    /// `hasRun`: the stream had permission before, so a refusal now is a
+    /// connection that was cancelled while it started.
+    static func isDroppedConnection(_ error: Error, hasRun: Bool) -> Bool {
+        if let error = error as? GuiportError { return error.code == CaptureTurn.timeoutCode }
+        let error = error as NSError
+        guard error.domain == SCStreamErrorDomain, let code = SCStreamError.Code(rawValue: error.code) else { return false }
+        switch code {
+        case .failedApplicationConnectionInterrupted, .failedApplicationConnectionInvalid: return true
+        case .failedToStart, .userDeclined: return hasRun
+        default: return false
+        }
     }
 
     private static func contentFilter(
@@ -146,19 +224,51 @@ public enum LiveCapture {
 }
 
 /// Receives sample buffers on a private queue and hands complete frames to an
-/// async sequence. Idle frames (nothing changed on screen) are skipped by
+/// async sequence, also across reconnects. Idle frames (nothing changed on screen) are skipped by
 /// ScreenCaptureKit, so the feed only carries real changes.
 @available(macOS 14.0, *)
-private final class FrameReceiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+final class FrameReceiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "guiport.live-capture")
     private let lock = NSLock()
     private var count = 0
-    let images: AsyncThrowingStream<(CGImage, Date), Error>
-    private let continuation: AsyncThrowingStream<(CGImage, Date), Error>.Continuation
+    private var finished = false
+    /// Late calls from a stream that ended or was replaced are ignored.
+    private var current: SCStream?
+    enum Event { case frame(CGImage, Date), ended(Error, SCStream) }
+    let events: AsyncStream<Event>
+    private let continuation: AsyncStream<Event>.Continuation
 
     override init() {
-        (images, continuation) = AsyncThrowingStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+        (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         super.init()
+    }
+
+    func follow(_ stream: SCStream?) {
+        lock.lock()
+        defer { lock.unlock() }
+        current = stream
+    }
+
+    func isFollowing(_ stream: SCStream) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return current === stream
+    }
+
+    /// The buffer keeps only the newest event. Nothing may follow `ended`, or
+    /// the reader would wait forever.
+    private func send(_ event: Event, from stream: SCStream) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard current === stream else { return }
+        if case .ended = event { current = nil }
+        continuation.yield(event)
+    }
+
+    var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return finished
     }
 
     var deliveredFrames: Int {
@@ -173,11 +283,16 @@ private final class FrameReceiver: NSObject, SCStreamOutput, SCStreamDelegate, @
         lock.unlock()
     }
 
-    func finish() { continuation.finish() }
+    func finish() {
+        lock.lock()
+        finished = true
+        lock.unlock()
+        continuation.finish()
+    }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         autoreleasepool {
-            guard type == .screen, sampleBuffer.isValid,
+            guard type == .screen, isFollowing(stream), sampleBuffer.isValid,
                   let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
                     as? [[SCStreamFrameInfo: Any]],
                   let statusRaw = attachments.first?[.status] as? Int,
@@ -185,11 +300,11 @@ private final class FrameReceiver: NSObject, SCStreamOutput, SCStreamDelegate, @
                   let pixelBuffer = sampleBuffer.imageBuffer else { return }
             var image: CGImage?
             VTCreateCGImageFromCVPixelBuffer(pixelBuffer, options: nil, imageOut: &image)
-            if let image { continuation.yield((image, Date())) }
+            if let image { send(.frame(image, Date()), from: stream) }
         }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        continuation.finish(throwing: error)
+        send(.ended(error, stream), from: stream)
     }
 }
