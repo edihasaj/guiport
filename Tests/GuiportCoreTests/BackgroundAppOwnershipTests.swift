@@ -171,12 +171,18 @@ final class BackgroundAppOwnershipTests: XCTestCase {
         }
     }
 
+    /// Resolved, because Windows may name this folder in its short form
+    /// (`RUNNER~1`) while the code under test returns the full name.
+    private func temporaryRoot() -> URL {
+        FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    }
+
     private func withFixtureApp(
         identifier: String? = nil,
         body: (URL, URL) throws -> Void
     ) throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = root.appendingPathComponent("Guiport.app", isDirectory: true)
         let macOS = bundle.appendingPathComponent("Contents/MacOS", isDirectory: true)
@@ -201,8 +207,7 @@ final class BackgroundAppOwnershipTests: XCTestCase {
         linkOptToCurrentCellar: Bool = true,
         body: (URL, URL, URL) throws -> Void
     ) throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
         let prefix = root.appendingPathComponent("homebrew", isDirectory: true)
