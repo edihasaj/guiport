@@ -29,7 +29,7 @@ enum Screenshot {
     static func requestScreenRecordingPermission() -> Bool {
         // Over SSH macOS would ask about `sshd-session`. The agent has just asked
         // about guiport with the probe above.
-        if GuiSession.isNeeded, SessionBridge.isDaemonRunning() { return false }
+        if GuiSession.isNeeded, GuiSession.hasUsedAgent { return false }
         return CGRequestScreenCaptureAccess()
     }
 

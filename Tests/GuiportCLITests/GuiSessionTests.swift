@@ -30,11 +30,27 @@ final class GuiSessionTests: XCTestCase {
         setenv("GUIPORT_TEST", "from the caller", 1)
         setenv("GUIPORT_AGENT_DAEMON", "1", 1)
         defer { unsetenv("GUIPORT_TEST"); unsetenv("GUIPORT_AGENT_DAEMON") }
-        let run = try start(["capture-helper", "--display", "1"])
+        let run = try start(["stream", "--fps", "1"])
         XCTAssertEqual(try run.process.wait(), 7 << 8)
         let here = try XCTUnwrap(realpath(".", nil).map { String(cString: $0) })
-        XCTAssertEqual(try run.output(), "capture-helper --display 1|\(here)|from the caller|agent=|1\n")
+        XCTAssertEqual(try run.output(), "stream --fps 1|\(here)|from the caller|agent=|1\n")
         XCTAssertEqual(try run.errors(), "problem\n")
+    }
+
+    /// An agent shell often stands in a worktree that has been removed.
+    func testAPictureDoesNotNeedTheCallersFolder() throws {
+        try write("pwd")
+        let run = try start(["capture-helper"])
+        XCTAssertEqual(try run.process.wait(), 0)
+        XCTAssertEqual(try run.output(), "/\n")
+    }
+
+    func testTheAgentLimitsItsCaptures() {
+        let count = SessionBridge.CaptureCount()
+        for _ in 0..<SessionBridge.CaptureCount.limit { XCTAssertTrue(count.begin()) }
+        XCTAssertFalse(count.begin())
+        count.end()
+        XCTAssertTrue(count.begin())
     }
 
     func testOnlyGuiportsOwnSettingsAreSent() {

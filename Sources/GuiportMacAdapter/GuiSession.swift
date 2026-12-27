@@ -101,8 +101,13 @@ enum GuiSession {
             throw GuiportError(code: "bridge_write", message: "could not hand the output to the guiport agent")
         }
         setTimeout(connection, 0)
+        hasUsedAgent = true
         return true
     }
+
+    /// Whether a capture of this process went through the agent. A daemon that a
+    /// terminal started also answers, but takes no captures.
+    nonisolated(unsafe) private(set) static var hasUsedAgent = false
 
     /// guiport's own settings. The rest of the caller's environment, which can
     /// hold keys and tokens, stays where it is.
@@ -154,7 +159,10 @@ enum GuiSession {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_addchdir_np(&actions, folder)
+        // Only a stream writes files by itself. A picture must not fail because
+        // the caller's folder is gone or closed to the agent.
+        let needsFolder = Responsibility.subcommand(of: arguments) != CaptureHelper.command
+        posix_spawn_file_actions_addchdir_np(&actions, needsFolder ? folder : "/")
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_adddup2(&actions, files[0], 1)
         posix_spawn_file_actions_adddup2(&actions, files[1], 2)
@@ -163,7 +171,8 @@ enum GuiSession {
                                                      actions: &actions, isolated: true, pid: &pid)
         for file in files { close(file) }
         guard started == 0 else {
-            _ = send(["error": "the guiport agent could not start the capture: \(String(cString: strerror(started)))"], to: connection)
+            let place = needsFolder ? " in \(folder)" : ""
+            _ = send(["error": "the guiport agent could not start the capture\(place): \(String(cString: strerror(started)))"], to: connection)
             return
         }
 

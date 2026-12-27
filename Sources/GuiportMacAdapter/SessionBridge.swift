@@ -323,6 +323,10 @@ public enum SessionBridge {
 
         FileHandle.standardError.write(Data("[guiport] agent-daemon listening on \(socketPath)\n".utf8))
 
+        // A client that leaves before its answer must not end the daemon: that
+        // would also lock a Mac that an agent is using.
+        signal(SIGPIPE, SIG_IGN)
+
         // Clear any stale Stop signal left by a previous run/crash so the daemon
         // starts in a clean, actionable state.
         Cancellation.clear()
@@ -333,7 +337,12 @@ public enum SessionBridge {
         let acceptThread = Thread {
             while true {
                 let client = accept(fd, nil, nil)
-                if client < 0 { continue }
+                if client < 0 {
+                    // Out of files, for example: trying again at once would keep
+                    // guard and unlock requests waiting.
+                    if errno != EINTR { usleep(50_000) }
+                    continue
+                }
                 // One slow action must not delay guard and status requests.
                 DispatchQueue.global(qos: .userInteractive).async {
                     autoreleasepool { handleClient(client) }
@@ -381,6 +390,16 @@ public enum SessionBridge {
 
     private final class ResultBox<T>: @unchecked Sendable { var value: T? }
 
+    /// Each capture keeps files and threads of the daemon until it ends.
+    final class CaptureCount: @unchecked Sendable {
+        static let limit = 24
+        private let lock = NSLock()
+        private var running = 0
+        func begin() -> Bool { lock.withLock { running < Self.limit ? { running += 1; return true }() : false } }
+        func end() { lock.withLock { running -= 1 } }
+    }
+    private static let captures = CaptureCount()
+
     /// A stream runs for as long as its caller wants, so it gets its own thread
     /// and connection.
     private static func serveCapture(_ op: [String: Any], _ client: Int32) throws {
@@ -389,9 +408,17 @@ public enum SessionBridge {
         guard ProcessInfo.processInfo.environment["GUIPORT_DAEMON_AUTOSPAWN"] != "1" else {
             throw GuiportError(code: "agent_not_installed", message: "the guiport agent is not installed")
         }
+        guard captures.begin() else {
+            throw GuiportError(code: "agent_busy", message: "the guiport agent already runs \(CaptureCount.limit) captures",
+                               hint: "Stop a stream, then retry.")
+        }
         let connection = fcntl(client, F_DUPFD_CLOEXEC, 0), own = currentBinaryPath()
-        guard connection >= 0 else { throw GuiportError(code: "daemon_socket", message: "no free file descriptor") }
+        guard connection >= 0 else {
+            captures.end()
+            throw GuiportError(code: "daemon_socket", message: "no free file descriptor")
+        }
         Thread.detachNewThread {
+            defer { captures.end() }
             GuiSession.serve(op, over: connection) { GuiSession.program(for: $0, own: own) }
             close(connection)
         }

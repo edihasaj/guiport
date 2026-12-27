@@ -19,6 +19,8 @@ macOS ask about `sshd-session`. After the upgrade, run `guiport agent restart`.
   now let the agent in the GUI session record the screen, as clicks and keys
   already did. They need `guiport agent install` once and `guiport agent restart`
   after an upgrade; an outdated agent is reported as `agent_outdated`.
+- A client that disconnected before its answer could end the input agent, and
+  with it lock a Mac that an agent was using. The agent now keeps running.
 - Running guiport's own tests no longer makes macOS ask whether a test build
   without an icon may record the screen. `GUIPORT_FAILURE_SCREENSHOT=0` turns off
   the picture that `run` and `plugin run` save when a step fails.
