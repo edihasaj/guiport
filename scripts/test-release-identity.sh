@@ -400,4 +400,16 @@ sudo_rollback="$(find "$sudo_dest" -maxdepth 3 -path '*/previous.app/marker' -pr
 [ -n "$sudo_rollback" ] || fail "declined sudo removed the prior app rollback"
 pass "declined sudo retains prior app rollback and CLI"
 
+next() { "$ROOT/scripts/next-version.sh" "$@" 2>/dev/null; }
+[ "$(next 0.1.82)" = 0.1.83 ] && [ "$(next 0.1.82 "")" = 0.1.83 ] || fail "an empty version must raise the patch"
+[ "$(next 0.1.82 0.2.0)" = 0.2.0 ] && [ "$(next 0.9.9 0.10.0)" = 0.10.0 ] && [ "$(next 0.2.0 1.0.0)" = 1.0.0 ] ||
+  fail "a higher version must be accepted"
+for bad in 0.1.82 0.1.9 0.0.99 v0.2.0 0.2 0.2.0-beta 0.02.0 '0.2.0; id'; do
+  if next 0.1.82 "$bad" >/dev/null; then fail "accepted version $bad"; fi
+done
+pass "a release version is the next patch or a higher typed one"
+printf '# C\n## [Unreleased]\nno\n## [0.2.0] — d\nyes\n### Added\nno\n## [0.2.1]\nno\n' > "$WORK/changelog.md"
+[ "$("$ROOT/scripts/release-highlights.sh" 0.2.0 "$WORK/changelog.md")" = yes ] || fail "wrong highlights"
+[ -z "$("$ROOT/scripts/release-highlights.sh" 0.1.9 "$WORK/changelog.md")" ] || fail "highlights of a missing version"
+pass "release notes start with the version's highlights"
 echo "release identity fixtures passed"

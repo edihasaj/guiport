@@ -10,6 +10,7 @@ start a hosted macOS release job.
 When an owner intentionally dispatches the Release workflow from `production`:
 
 1. **bump** job — increments the patch in `Sources/GuiportCore/Version.swift`,
+   or sets the version typed into the **version** field, which must be higher,
    commits `chore(release): vX.Y.Z`, tags `vX.Y.Z`, pushes the commit to
    `production` and the tag to the repository. Merge the release commit back to
    `main` after publication so the next release starts from the current version.
@@ -23,6 +24,9 @@ When an owner intentionally dispatches the Release workflow from `production`:
 So: **Actions → Release → Run workflow → production** with both opt-ins enabled → a new signed release +
 `brew upgrade guiport` within minutes. The workflow is also guarded to release
 only from `production`; the bot guard prevents loops if its event policy changes later.
+
+For a version with its own `CHANGELOG.md` section, such as `## [0.2.0]`, the GitHub
+release starts with that section's introduction, up to its first `###` heading.
 
 ## Hosted native CI
 

@@ -4,6 +4,22 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-27
+
+Agents can now work on a Mac that nobody is using, also while it is locked. This
+version collects everything since 0.1.3.
+
+- **Use a locked Mac.** After a one-time `sudo guiport unlock setup`, any screen
+  command unlocks the Mac behind a dark cover and locks it again after five idle
+  minutes. It is off until you set it up.
+- **Guarded sessions.** `guiport guard start` covers every display and locks the
+  Mac as soon as somebody touches it.
+- **Live streams.** `guiport stream` delivers frames continuously, up to 60 per
+  second, and reconnects by itself.
+- **Several agents at once.** Screenshots, text search and streams from many
+  guiport processes no longer get in each other's way.
+- **Windows** can inspect and click controls by selector, not only by picture.
+
 ### Added
 - **Guarded session (macOS).** `guiport guard start|stop|status` runs the Aqua
   daemon with an opaque shield on every display, event taps that
