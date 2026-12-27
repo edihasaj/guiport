@@ -29,49 +29,75 @@ public enum Responsibility {
         let env = ProcessInfo.processInfo.environment
         if env[marker] != nil { return }
 
-        // First non-flag token is the subcommand (e.g. `guiport --pretty screenshot`).
-        guard let sub = arguments.dropFirst().first(where: { !$0.hasPrefix("-") }),
-              screenCaptureCommands.contains(sub) else { return }
-
-        guard let ownPath = Bundle.main.executablePath else { return }
-        let exePath = sub == "stream" ? AppPrograms.forStreams(from: ownPath) ?? ownPath : ownPath
-
-        // stdio inherited by default (no file actions) → transparent passthrough.
-        var pid: pid_t = 0
-        guard spawnDisclaimed(exePath, Array(arguments.dropFirst()), pid: &pid) == 0 else { return }
+        let arguments = Array(arguments.dropFirst())
+        guard let sub = subcommand(of: arguments), screenCaptureCommands.contains(sub),
+              let child = start(sub, arguments) else { return }
         // A caller that stops us with a signal (a harness calling terminate(),
         // `kill`, a closed session) only reaches this wrapper. Forward it so the
         // child, which owns the capture session, stops too instead of streaming on.
-        disclaimedChild = pid
+        disclaimedChild = child
         for sig in [SIGTERM, SIGINT, SIGHUP] {
             signal(sig) { received in
-                if disclaimedChild > 0 { kill(disclaimedChild, received) }
+                disclaimedChild?.signal(received)
             }
         }
 
-        var status: Int32 = 0
-        while waitpid(pid, &status, 0) == -1 && errno == EINTR { continue }
-
+        let status = child.wait()
         if status & 0x7f == 0 {           // exited normally → forward exit code
             exit((status >> 8) & 0xff)
         }
         exit(1)                            // killed by signal → generic failure
     }
 
+    /// First non-flag token (e.g. `guiport --pretty screenshot`).
+    static func subcommand(of arguments: [String]) -> String? { arguments.first { !$0.hasPrefix("-") } }
+
+    /// `nil` when neither the agent nor this process could start it.
+    private static func start(_ sub: String, _ arguments: [String]) -> CaptureProcess? {
+        // Only a stream records the screen by itself. The other commands leave
+        // that to `CaptureHelper`, which goes through the agent on its own.
+        if sub == "stream", GuiSession.isNeeded {
+            do {
+                if let agent = try GuiSession.start(arguments, output: 1, error: 2) { return agent }
+            } catch {
+                FileHandle.standardError.write(Data("Error: \(error)\n".utf8))
+                exit(1)
+            }
+            GuiSession.warnAboutMissingAgent()
+        }
+        guard let ownPath = Bundle.main.executablePath else { return nil }
+        let program = sub == "stream" ? AppPrograms.forStreams(from: ownPath) ?? ownPath : ownPath
+        // stdio inherited by default (no file actions) → transparent passthrough.
+        var pid: pid_t = 0
+        return spawnDisclaimed(program, arguments, pid: &pid) == 0 ? .child(pid) : nil
+    }
+
     /// Whether macOS checks this process's own permissions, not its terminal's.
     static var isDisclaimed: Bool { ProcessInfo.processInfo.environment[marker] != nil }
 
     /// Starts `program` as its own responsible process. Returns 0 or an error number.
+    /// `isolated` children get only the files in `actions`, and no ignored or
+    /// blocked signals: the agent ignores the ones that would stop them.
     static func spawnDisclaimed(_ program: String, _ arguments: [String],
-                                actions: UnsafePointer<posix_spawn_file_actions_t?>? = nil, pid: inout pid_t) -> Int32 {
+                                environment: [String: String] = ProcessInfo.processInfo.environment,
+                                actions: UnsafePointer<posix_spawn_file_actions_t?>? = nil, isolated: Bool = false,
+                                pid: inout pid_t) -> Int32 {
         var attr: posix_spawnattr_t?
         guard posix_spawnattr_init(&attr) == 0 else { return ENOMEM }
         defer { posix_spawnattr_destroy(&attr) }
         guard responsibility_spawnattrs_setdisclaim(&attr, 1) == 0 else { return EINVAL }
+        if isolated {
+            var all = sigset_t(), none = sigset_t()
+            sigfillset(&all)
+            sigemptyset(&none)
+            posix_spawnattr_setsigdefault(&attr, &all)
+            posix_spawnattr_setsigmask(&attr, &none)
+            posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        }
 
         var argv: [UnsafeMutablePointer<CChar>?] = ([program] + arguments).map { strdup($0) }
         argv.append(nil)
-        var environment = ProcessInfo.processInfo.environment
+        var environment = environment
         environment[marker] = "1"
         var envp: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") }
         envp.append(nil)
@@ -85,7 +111,7 @@ public enum Responsibility {
 }
 
 /// Child spawned by `disclaimIfNeeded`; read by the signal forwarder.
-nonisolated(unsafe) private var disclaimedChild: pid_t = 0
+nonisolated(unsafe) private var disclaimedChild: CaptureProcess?
 
 /// Private libsystem entry point: mark a spawned process as its own responsible
 /// process for TCC purposes. Stable since macOS 10.14; declared here because it has

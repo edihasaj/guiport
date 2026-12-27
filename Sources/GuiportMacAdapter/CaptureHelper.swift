@@ -37,12 +37,14 @@ public enum CaptureHelper {
             guard let program = program(at: Bundle.main.executablePath) else {
                 return try ScreenCapture.captureInProcess(source, scale: scale)
             }
+            let inGuiSession = GuiSession.isNeeded
             do {
                 return try retrying {
-                    var reply = try run(program, [command] + source.arguments + ["--scale", "\(scale)"], limit: helperLimit + 2)
+                    var reply = try run(program, [command] + source.arguments + ["--scale", "\(scale)"],
+                                        limit: helperLimit + 2, inGuiSession: inGuiSession)
                     return try image(from: &reply)
                 }
-            } catch let error as GuiportError where error.code == refusedCode && !Responsibility.isDisclaimed
+            } catch let error as GuiportError where error.code == refusedCode && !Responsibility.isDisclaimed && !inGuiSession
                 && CGPreflightScreenCaptureAccess() {
                 // The terminal may record the screen, guiport itself may not.
                 return try ScreenCapture.captureInProcess(source, scale: scale)
@@ -80,8 +82,9 @@ public enum CaptureHelper {
     }
 
     /// Runs `program` as its own responsible process, so macOS checks guiport's
-    /// permission and not the terminal's, and returns what it printed.
-    static func run(_ program: String, _ arguments: [String], limit: TimeInterval) throws -> Data {
+    /// permission and not the terminal's, and returns what it printed. With
+    /// `inGuiSession` the agent runs it, if there is one.
+    static func run(_ program: String, _ arguments: [String], limit: TimeInterval, inGuiSession: Bool = false) throws -> Data {
         func failed(_ number: Int32) -> GuiportError {
             GuiportError(code: "capture_failed", message: "could not start the capture helper: \(String(cString: strerror(number)))")
         }
@@ -90,15 +93,24 @@ public enum CaptureHelper {
         defer { for end in ends where end >= 0 { close(end) } }
         for end in ends { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
 
-        var actions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&actions)
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_adddup2(&actions, ends[1], 1)
-        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
-        var pid: pid_t = 0
-        let started = Responsibility.spawnDisclaimed(program, arguments, actions: &actions, pid: &pid)
-        guard started == 0 else { throw failed(started) }
+        let nowhere = open("/dev/null", O_RDWR | O_CLOEXEC)
+        defer { close(nowhere) }
+        let process: CaptureProcess
+        if inGuiSession, let agent = try GuiSession.start(arguments, output: ends[1], error: nowhere) {
+            process = agent
+        } else {
+            if inGuiSession { GuiSession.warnAboutMissingAgent() }
+            var actions: posix_spawn_file_actions_t?
+            posix_spawn_file_actions_init(&actions)
+            defer { posix_spawn_file_actions_destroy(&actions) }
+            posix_spawn_file_actions_adddup2(&actions, nowhere, 0)
+            posix_spawn_file_actions_adddup2(&actions, ends[1], 1)
+            posix_spawn_file_actions_adddup2(&actions, nowhere, 2)
+            var pid: pid_t = 0
+            let started = Responsibility.spawnDisclaimed(program, arguments, actions: &actions, pid: &pid)
+            guard started == 0 else { throw failed(started) }
+            process = .child(pid)
+        }
         close(ends[1]); ends[1] = -1
 
         var output = Data(), buffer = [UInt8](repeating: 0, count: 1 << 18), finished = false
@@ -113,9 +125,8 @@ public enum CaptureHelper {
         }
         // It has answered or is stuck. Either way it must be gone, with its
         // connection, before the next capture starts.
-        if !finished { kill(pid, SIGKILL) }
-        var status: Int32 = 0
-        while waitpid(pid, &status, 0) == -1, errno == EINTR {}
+        if !finished { process.signal(SIGKILL) }
+        _ = process.wait()
         guard finished else { throw CaptureTurn.noAnswer(after: limit) }
         return output
     }
@@ -156,6 +167,16 @@ public enum CaptureHelper {
     }
 
     // MARK: - Helper process
+
+    /// Does everything before the picture that needs no permission, and returns
+    /// where it runs. For tests: without a connection macOS ends the process here.
+    public static func check() -> String {
+        ScreenCapture.connectToWindowServer()
+        var count: UInt32 = 0
+        let result = CGGetDisplaysWithRect(CGRect(x: 0, y: 0, width: 100, height: 100), 0, nil, &count)
+        return "window server: \(result == .success ? "connected" : "error \(result.rawValue)"), "
+            + "gui session: \(SessionBridge.hasGraphicAccess ? "yes" : "no")"
+    }
 
     /// Body of the hidden `capture-helper` command.
     public static func serveOnce(_ source: Source, scale: Double) {

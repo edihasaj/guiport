@@ -45,10 +45,12 @@ enum ScreenCapture {
         return CGDisplayCreateImage(CGMainDisplayID()) != nil
     }
 
-    /// macOS refuses at once when the permission is missing. No answer at all
-    /// says nothing about it; the real capture then reports `capture_timeout`.
+    /// macOS refuses at once when the permission is missing. No answer at all, or
+    /// an outdated agent, says nothing about it; the real capture then reports it.
     static func isGranted(_ probe: () throws -> CGImage) -> Bool {
-        do { _ = try probe(); return true } catch { return (error as? GuiportError)?.code == CaptureTurn.timeoutCode }
+        do { _ = try probe(); return true } catch {
+            return [CaptureTurn.timeoutCode, GuiSession.outdatedCode].contains((error as? GuiportError)?.code)
+        }
     }
 
     /// Capture a full display by its `CGDirectDisplayID`.
@@ -87,6 +89,7 @@ enum ScreenCapture {
         guard #available(macOS 14.0, *) else {
             throw GuiportError(code: "capture_failed", message: "ScreenCaptureKit needs macOS 14")
         }
+        connectToWindowServer()
         return try runBlocking(timeout: timeout) {
             switch source {
             case .display(let id): return try await captureDisplaySCK(id, scale: scale)
@@ -94,6 +97,12 @@ enum ScreenCapture {
             }
         }
     }
+
+    /// ScreenCaptureKit looks up the display of a window through CoreGraphics
+    /// without connecting to the window server first. In a process that has not
+    /// used it yet, such as the capture helper, macOS then ends the process
+    /// ("CGS_REQUIRE_INIT"). Asking for the main display makes the connection.
+    static func connectToWindowServer() { _ = CGMainDisplayID() }
 
     @available(macOS 14.0, *)
     private static func captureDisplaySCK(_ displayID: CGDirectDisplayID, scale: CGFloat) async throws -> CGImage {

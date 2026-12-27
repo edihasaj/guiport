@@ -312,10 +312,20 @@ the final low-level event over a Unix socket; the daemon posts it where it
 lands. A `guiport` invoked from a real Terminal in the GUI session skips the
 bridge entirely (zero overhead).
 
+Pictures and streams go through the same daemon. Without it macOS blames a
+capture that was started over SSH on `sshd-session` and asks on that Mac whether
+it may "bypass the system private window picker". That dialog stays in front of
+every app until somebody answers it. The daemon starts the capture as guiport,
+which already has the permission, so nothing is asked.
+
 ```sh
 guiport agent install     # run once; writes a LaunchAgent + starts the daemon
 guiport agent status      # installed / running / socket
+guiport agent restart     # after `brew upgrade guiport`
 ```
+
+After an upgrade the old daemon keeps running until the restart. Captures over
+SSH then stop with `agent_outdated` instead of raising the dialog.
 
 The daemon needs its **own** Accessibility grant — launchd is its parent, so
 it can't inherit the grant from a granted terminal the way a foreground CLI
@@ -414,8 +424,9 @@ with `guiport guard stop`. `guiport guard start --unlock` opens it for a fixed
 time instead. After somebody touches the covered Mac, or types or clicks at its
 lock screen, agents wait two minutes before they can unlock it.
 
-Over SSH, macOS may ask on that Mac whether `sshd-session` may record the screen.
-Answer it once: while the dialog is in front, no other app can come forward.
+Over SSH, install the agent first (`guiport agent install`). Without it, macOS may
+ask on that Mac whether `sshd-session` may record the screen, and while that
+dialog is in front, no other app can come forward.
 
 The password stays on that Mac in a file only root can read. After a restart
 somebody has to log in once. Passwords need 1 to 63 characters from the US

@@ -1,0 +1,150 @@
+#if os(macOS)
+import Darwin
+import Foundation
+import GuiportCore
+import XCTest
+
+@testable import GuiportMacAdapter
+
+/// Pictures taken over SSH made macOS ask whether `sshd-session` may record the
+/// screen, and that dialog blocked the Mac. The agent in the GUI session takes
+/// them instead. A script stands in for guiport here.
+final class GuiSessionTests: XCTestCase {
+    private let folder = FileManager.default.temporaryDirectory.path + "/gui-session-\(UUID().uuidString)"
+    private var script: String { folder + "/guiport" }
+    override func setUpWithError() throws { try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) }
+    override func tearDown() { try? FileManager.default.removeItem(atPath: folder) }
+
+    /// The helper built a window filter before it had connected to the window
+    /// server, so macOS ended it and no window could be captured.
+    func testTheCaptureHelperConnectsToTheWindowServer() throws {
+        let out = try CLI.run(["capture-helper", "--check"])
+        XCTAssertEqual(out.code, 0, out.stderr)
+        XCTAssertTrue(out.stdout.contains("window server: connected"), out.stdout)
+    }
+
+    func testTheResultArrivesAsIfTheCommandRanHere() throws {
+        try write("""
+        echo "$@|$PWD|$GUIPORT_TEST|agent=$GUIPORT_AGENT_DAEMON|$GUIPORT_DISCLAIMED"; echo problem >&2; exit 7
+        """)
+        setenv("GUIPORT_TEST", "from the caller", 1)
+        setenv("GUIPORT_AGENT_DAEMON", "1", 1)
+        defer { unsetenv("GUIPORT_TEST"); unsetenv("GUIPORT_AGENT_DAEMON") }
+        let run = try start(["capture-helper", "--display", "1"])
+        XCTAssertEqual(run.process.wait(), 7 << 8)
+        XCTAssertEqual(try run.output(), "capture-helper --display 1|\(FileManager.default.currentDirectoryPath)|from the caller|agent=|1\n")
+        XCTAssertEqual(try run.errors(), "problem\n")
+    }
+
+    func testOnlyGuiportsOwnSettingsAreSent() {
+        XCTAssertEqual(GuiSession.settings(in: ["GUIPORT_MEMORY_LIMIT_MB": "64", "GUIPORT_AGENT_DAEMON": "1", "SOME_API_KEY": "secret"]),
+                       ["GUIPORT_MEMORY_LIMIT_MB": "64"])
+    }
+
+    /// The agent ignores these signals itself, and its children inherit that.
+    func testASignalReachesTheCommand() throws {
+        let before = signal(SIGINT, SIG_IGN)
+        defer { signal(SIGINT, before) }
+        try write("trap 'echo stopped; exit 3' INT; echo ready; while :; do sleep 0.05; done")
+        let run = try start(["stream"])
+        try run.waitForOutput("ready\n")
+        run.process.signal(SIGINT)
+        XCTAssertEqual(run.process.wait(), 3 << 8)
+        XCTAssertEqual(try run.output(), "ready\nstopped\n")
+    }
+
+    /// A killed caller or a lost SSH connection must not leave a stream behind.
+    func testTheCommandEndsWithItsCaller() throws {
+        try write("trap '' TERM; echo $$; while :; do sleep 0.05; done")
+        let run = try start(["stream"])
+        let pid = try XCTUnwrap(pid_t(try run.waitForOutput("\n").trimmingCharacters(in: .whitespacesAndNewlines)))
+        guard case .agent(let connection) = run.process else { return XCTFail("not through the agent") }
+        XCTAssertEqual(kill(pid, 0), 0)
+        close(connection)
+        XCTAssertEqual(run.served.wait(timeout: .now() + GuiSession.grace + 5), .success)
+        XCTAssertEqual(kill(pid, 0), -1)
+    }
+
+    func testTheAgentRunsOnlyCaptures() throws {
+        for arguments in [["click", "x"], ["agent-daemon"], ["--pretty", "type", "stream"], ["--pretty"], []] {
+            XCTAssertFalse(GuiSession.allows(arguments), "\(arguments)")
+            XCTAssertThrowsError(try start(arguments)) { XCTAssertEqual(($0 as? GuiportError)?.code, "daemon_parse") }
+        }
+        XCTAssertTrue(GuiSession.allows(["--pretty", "stream", "--fps", "5"]))
+    }
+
+    /// After `brew upgrade` the old agent keeps running until it is restarted.
+    func testAnOldAgentIsReportedAndNotBypassed() throws {
+        XCTAssertThrowsError(try answer(["ok": false, "code": "daemon_unknown_op", "error": "unknown op"])) {
+            XCTAssertEqual(($0 as? GuiportError)?.code, "agent_outdated")
+            XCTAssertEqual(($0 as? GuiportError)?.hint, "Run `guiport agent restart`, then retry.")
+        }
+        XCTAssertTrue(ScreenCapture.isGranted { throw GuiportError(code: "agent_outdated", message: "") }, "not a missing permission")
+        XCTAssertFalse(try answer(["ok": false, "code": "agent_not_installed"]), "the caller starts it itself")
+        XCTAssertThrowsError(try answer(nil)) { XCTAssertEqual(($0 as? GuiportError)?.code, "bridge_no_reply") }
+    }
+
+    func testTheAgentStartsItsOwnInstalledApp() throws {
+        let old = folder + "/Cellar/guiport/1.0.0/guiport.app/", new = folder + "/opt/guiport/guiport.app/"
+        XCTAssertEqual(GuiSession.program(for: ["stream"], own: old + AppPrograms.main), old + AppPrograms.main)
+        for file in [new + AppPrograms.main, new + AppPrograms.stream] {
+            try FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            XCTAssertTrue(FileManager.default.createFile(atPath: file, contents: nil, attributes: [.posixPermissions: 0o755]))
+        }
+        XCTAssertEqual(GuiSession.program(for: ["capture-helper"], own: old + AppPrograms.main), new + AppPrograms.main)
+        XCTAssertTrue(GuiSession.program(for: ["stream"], own: old + AppPrograms.main).hasSuffix("/opt/guiport/guiport.app/" + AppPrograms.stream))
+    }
+
+    // MARK: - Both ends of a connection in this process
+
+    private struct Run {
+        let process: CaptureProcess, folder: String, served: DispatchSemaphore
+        func output() throws -> String { try String(contentsOfFile: folder + "/out", encoding: .utf8) }
+        func errors() throws -> String { try String(contentsOfFile: folder + "/err", encoding: .utf8) }
+        @discardableResult func waitForOutput(_ text: String) throws -> String {
+            let deadline = Date().addingTimeInterval(10)
+            while Date() < deadline {
+                let output = try output()
+                if output.contains(text) { return output }
+                usleep(20_000)
+            }
+            throw GuiportError(code: "test", message: "no output")
+        }
+    }
+
+    private func write(_ body: String) throws {
+        try "#!/bin/sh\n\(body)\n".write(toFile: script, atomically: true, encoding: .utf8)
+        chmod(script, 0o755)
+    }
+
+    private func start(_ arguments: [String]) throws -> Run {
+        let (caller, agent) = try pair(), served = DispatchSemaphore(value: 0), script = script
+        Thread.detachNewThread {
+            if let request = GuiSession.readLine(from: agent) { GuiSession.serve(request, over: agent) { _ in script } }
+            close(agent)
+            served.signal()
+        }
+        let files = ["/out", "/err"].map { open(folder + $0, O_CREAT | O_WRONLY | O_TRUNC, 0o600) }
+        defer { for file in files { close(file) } }
+        do {
+            let isStarted = try GuiSession.start(arguments, output: files[0], error: files[1], over: caller)
+            XCTAssertTrue(isStarted)
+        } catch { close(caller); throw error }
+        return Run(process: .agent(caller), folder: folder, served: served)
+    }
+
+    private func answer(_ reply: [String: Any]?) throws -> Bool {
+        let (caller, agent) = try pair()
+        defer { close(caller) }
+        if let reply { XCTAssertTrue(GuiSession.send(reply, to: agent)) } else { shutdown(agent, SHUT_WR) }
+        defer { close(agent) }
+        return try GuiSession.start(["stream"], output: 1, error: 2, over: caller)
+    }
+
+    private func pair() throws -> (Int32, Int32) {
+        var ends: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0 else { throw GuiportError(code: "test", message: "socketpair") }
+        return (ends[0], ends[1])
+    }
+}
+#endif

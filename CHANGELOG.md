@@ -4,6 +4,17 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+- **Pictures of one window work again.** Since 0.1.80 every `screenshot --app`,
+  `find-text --app` and `click-text --app` failed with "the capture helper ended
+  without a picture", because macOS ended the helper before it could look at the
+  window.
+- **No more "sshd-session is requesting to bypass the system private window
+  picker" over SSH.** `screenshot`, `find-text`, `click-text`, `stream` and `serve`
+  now let the agent in the GUI session record the screen, as clicks and keys
+  already did. They need `guiport agent install` once and `guiport agent restart`
+  after an upgrade; an outdated agent is reported as `agent_outdated`.
+
 ## [0.2.0] — 2026-12-27
 
 Agents can now work on a Mac that nobody is using, also while it is locked. This
