@@ -4,6 +4,11 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-27
+
+Pictures of a single window work again, and captures over SSH no longer make
+macOS ask about `sshd-session`. After the upgrade, run `guiport agent restart`.
+
 ### Fixed
 - **Pictures of one window work again.** Since 0.1.80 every `screenshot --app`,
   `find-text --app` and `click-text --app` failed with "the capture helper ended
@@ -14,6 +19,9 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
   now let the agent in the GUI session record the screen, as clicks and keys
   already did. They need `guiport agent install` once and `guiport agent restart`
   after an upgrade; an outdated agent is reported as `agent_outdated`.
+- Running guiport's own tests no longer makes macOS ask whether a test build
+  without an icon may record the screen. `GUIPORT_FAILURE_SCREENSHOT=0` turns off
+  the picture that `run` and `plugin run` save when a step fails.
 
 ## [0.2.0] — 2026-12-27
 

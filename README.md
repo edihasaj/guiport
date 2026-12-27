@@ -292,7 +292,8 @@ OCR-found bounds drift across font/scale changes, so prefer AX selectors for rep
 `guiport` needs:
 
 - **Accessibility** — required for AX tree + input events.
-- **Screen Recording** — required for `screenshot` and screenshot-on-failure artifacts.
+- **Screen Recording** — required for `screenshot` and screenshot-on-failure artifacts
+  (`GUIPORT_FAILURE_SCREENSHOT=0` turns those off).
 
 Run `guiport doctor` to check status and get System Settings deep links.
 Run `guiport doctor --fix` to trigger the missing permission prompts. For source
