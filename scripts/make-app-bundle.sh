@@ -109,8 +109,21 @@ plist_set LSMinimumSystemVersion 13.0 string
 # Swift Login Item association. This rejects Apple Development, ad-hoc, and
 # unrelated Developer ID identities before a bundle can be distributed.
 REQUIREMENT='anchor apple generic and identifier "com.edihasaj.guiport" and certificate leaf[subject.OU] = "T8J48M4QVY" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
-codesign --force --options runtime --timestamp \
-  --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP"
+# `guiport stream` runs from a second copy. macOS keeps one screen capture
+# connection per program path, so a stream and a screenshot taken from the same
+# path cancel each other. The identity is the same, so one permission covers both.
+STREAM_APP="$APP/Contents/Helpers/guiport-stream.app"
+mkdir -p "$STREAM_APP/Contents/MacOS" "$STREAM_APP/Contents/Resources"
+cp "$APP/Contents/MacOS/guiport" "$STREAM_APP/Contents/MacOS/guiport"
+cp "$APP/Contents/Resources/guiport.icns" "$STREAM_APP/Contents/Resources/guiport.icns"
+cp "$APP/Contents/Info.plist" "$STREAM_APP/Contents/Info.plist"
+
+# Inside out: the outer signature seals the inner one.
+for bundle in "$STREAM_APP" "$APP"; do
+  codesign --force --options runtime --timestamp \
+    --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$bundle"
+done
+codesign --verify --strict --verbose=2 -R="$REQUIREMENT" "$STREAM_APP"
 codesign --verify --strict --deep --verbose=2 -R="$REQUIREMENT" "$APP"
 
 echo "built: $APP  (id=$BUNDLE_ID version=$VERSION)"

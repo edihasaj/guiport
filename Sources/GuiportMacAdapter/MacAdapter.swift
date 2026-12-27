@@ -129,7 +129,10 @@ public struct MacAdapter: DesktopAdapter {
     ) async throws -> Bool {
         try LockedGate.ensureUnlocked()
         guard #available(macOS 14.0, *) else { return false }
+        // Another stream is live: take single pictures and leave it alone.
+        guard let slot = StreamSlot() else { return false }
         try await LiveCapture.run(request, shouldStop: shouldStop, onFrame: onFrame)
+        withExtendedLifetime(slot) {}
         return true
     }
 

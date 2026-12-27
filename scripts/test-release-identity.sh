@@ -158,6 +158,12 @@ signed_out="$WORK/out/signed.app"
   --version 1.2.3
 ASC_KEY_ID=fixture ASC_ISSUER_ID=fixture ASC_KEY_P8=fixture \
   "$ROOT/scripts/ci-notarize.sh" --app "$signed_out" --zip "$WORK/out/notary.zip"
+signed="$(grep 'codesign --force' "$LOG" | sed 's/.* //')"
+[ "$signed" = "$signed_out/Contents/Helpers/guiport-stream.app
+$signed_out" ] || fail "the streaming copy must be signed before the app: $signed"
+[ -x "$signed_out/Contents/Helpers/guiport-stream.app/Contents/MacOS/guiport" ] ||
+  fail "missing the streaming copy"
+pass "the streaming copy is signed first"
 sign_line="$(grep -n 'codesign --force' "$LOG" | head -1 | cut -d: -f1)"
 submit_line="$(grep -n 'xcrun notarytool submit' "$LOG" | head -1 | cut -d: -f1)"
 staple_line="$(grep -n 'xcrun stapler staple' "$LOG" | head -1 | cut -d: -f1)"
@@ -260,14 +266,17 @@ printf '#!/bin/sh\nexit 0\n' > "$running_app/Contents/MacOS/guiport"
 chmod +x "$running_app/Contents/MacOS/guiport"
 printf 'running-app\n' > "$running_app/marker"
 /bin/ln -s "$running_app/Contents/MacOS/guiport" "$running_prefix/bin/guiport"
-if FIXTURE_SOURCE="$ROOT" PREFIX="$running_prefix" HOME="$WORK/running-home" \
-  GUIPORT_APP_DEST="$running_dest" \
-  GUIPORT_SIGNING_IDENTITY='Developer ID Application: Applifyer, LLC (T8J48M4QVY)' \
-  PGREP_RUNNING=1 \
-  FIXTURE_EXECUTABLE_PATH="$running_app/Contents/MacOS/guiport" \
-  "$ROOT/scripts/install.sh" >/dev/null 2>&1; then
-  fail "running app was upgraded"
-fi
+for running_program in Contents/MacOS/guiport \
+  Contents/Helpers/guiport-stream.app/Contents/MacOS/guiport; do
+  if FIXTURE_SOURCE="$ROOT" PREFIX="$running_prefix" HOME="$WORK/running-home" \
+    GUIPORT_APP_DEST="$running_dest" \
+    GUIPORT_SIGNING_IDENTITY='Developer ID Application: Applifyer, LLC (T8J48M4QVY)' \
+    PGREP_RUNNING=1 \
+    FIXTURE_EXECUTABLE_PATH="$running_app/$running_program" \
+    "$ROOT/scripts/install.sh" >/dev/null 2>&1; then
+    fail "app running $running_program was upgraded"
+  fi
+done
 [ "$(cat "$running_app/marker")" = "running-app" ] || fail "running app was moved"
 [ -L "$running_prefix/bin/guiport" ] || fail "running CLI symlink changed"
 pass "running app through CLI symlink blocks an unsafe upgrade"
