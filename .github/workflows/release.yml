@@ -14,6 +14,10 @@ on:
         description: Explicitly authorize version bump and publication
         type: boolean
         default: false
+      version:
+        description: Version to release, for example 0.2.0. Empty raises the patch version.
+        type: string
+        default: ""
 
 concurrency:
   group: release-${{ github.ref }}
@@ -67,14 +71,15 @@ jobs:
             exit 1
           }
 
-      - name: Bump patch version in Version.swift
+      - name: Bump version in Version.swift
         id: bump
+        env:
+          REQUESTED: ${{ inputs.version }}
         run: |
           set -euo pipefail
           file=Sources/GuiportCore/Version.swift
           current=$(grep -oE '"[0-9]+\.[0-9]+\.[0-9]+"' "$file" | tr -d '"')
-          IFS='.' read -r major minor patch <<<"$current"
-          next="$major.$minor.$((patch + 1))"
+          next=$(scripts/next-version.sh "$current" "$REQUESTED")
           echo "Bumping $current → $next"
           sed -i.bak "s/\"$current\"/\"$next\"/" "$file"
           rm "$file.bak"
@@ -233,9 +238,12 @@ jobs:
           NEXT: ${{ needs.bump.outputs.next }}
         run: |
           set -euo pipefail
+          notes="$RUNNER_TEMP/guiport-notes.md"
+          scripts/release-highlights.sh "$NEXT" > "$notes"
           gh release create "v${NEXT}" "${{ steps.pkg.outputs.name }}" \
             --repo "$GITHUB_REPOSITORY" \
             --title "v${NEXT}" \
+            --notes-file "$notes" \
             --generate-notes
 
       - name: Bump Homebrew tap
