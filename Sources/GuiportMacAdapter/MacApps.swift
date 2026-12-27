@@ -24,23 +24,26 @@ enum AppRegistry {
     }
 
     /// Resolve an app target. If `name` is nil, uses the frontmost app.
+    /// Accepts `pid:<n>` and prefers candidates with a matching window.
     static func resolve(name: String?, windowTitle: String? = nil) throws -> AppTarget {
         let running = NSWorkspace.shared.runningApplications
         if let name {
-            let lc = name.lowercased()
-            // Match the same filter as `apps list` so resolve never finds an app the list omits.
-            let candidates = running.filter { $0.activationPolicy != .prohibited }
-            let exactBundle = candidates.first { $0.bundleIdentifier?.lowercased() == lc }
-            let exactName = candidates.first { ($0.localizedName ?? "").lowercased() == lc }
-            let substring = candidates.first { ($0.localizedName ?? "").lowercased().contains(lc) }
-            let anyMatch = exactBundle ?? exactName ?? substring
-                ?? running.first { $0.activationPolicy != .prohibited && (($0.localizedName ?? "").lowercased().contains(lc) || ($0.bundleIdentifier ?? "").lowercased().contains(lc)) }
-            guard let m = anyMatch else {
-                throw GuiportError(code: "app_not_found", message: "no running app matches \"\(name)\"", hint: "use `guiport apps` to list")
+            let visible = running.filter { $0.activationPolicy != .prohibited }
+            // Asking an app for its windows is an IPC round trip that can stall
+            // on a hung app, so ask only the processes that match.
+            let matching = AppResolution.parsePID(name) != nil ? visible
+                : AppResolution.matches(visible, name: name, bundleId: \.bundleIdentifier, appName: \.localizedName)
+            let single = matching.count == 1 || AppResolution.parsePID(name) != nil
+            let candidates: [AppCandidate] = matching.map { r in
+                AppCandidate(name: r.localizedName ?? r.bundleIdentifier ?? "pid:\(r.processIdentifier)",
+                             bundleId: r.bundleIdentifier, pid: r.processIdentifier,
+                             windowCount: single ? 0 : AXBridge.windowCount(pid: r.processIdentifier),
+                             windowTitles: single ? [] : AXBridge.windowTitles(pid: r.processIdentifier))
             }
-            return AppTarget(name: m.localizedName ?? name, bundleId: m.bundleIdentifier, pid: m.processIdentifier, windowTitleHint: windowTitle)
+            let hit = try AppResolution.resolve(candidates: candidates, name: name, windowTitle: windowTitle)
+            return AppTarget(name: hit.name, bundleId: hit.bundleId, pid: hit.pid, windowTitleHint: windowTitle)
         } else {
-            guard let frontmost = NSWorkspace.shared.frontmostApplication else {
+            guard let frontmost = Activation.frontmostRunningApp() else {
                 throw GuiportError(code: "no_frontmost", message: "no frontmost app", hint: "specify --app")
             }
             return AppTarget(

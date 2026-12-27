@@ -23,6 +23,43 @@ guiport requires Accessibility and Screen Recording permissions to function. Wit
 
 That power is the point — but it means **only run guiport binaries you trust**. Treat YAML test files like shell scripts: anyone who can write them can drive your machine.
 
+## Guarded sessions
+
+`guiport guard` (macOS) shields every display, swallows non-guiport input
+via event taps at the HID level (local devices) and the session level
+(Screen Sharing), and performs a real lock
+(`SACLockScreenImmediate`, verified via `CGSSessionScreenIsLocked`) on foreign
+input, max time, tap failure, uncovered displays, daemon signals, or when the
+daemon dies or stops responding for 5 seconds (watchdog process).
+
+Limits, stated plainly:
+
+- The event tag (`GuardEventTag`) is a **routing hint, not a security
+  boundary** against malicious code already running as the user — that code
+  can read the constant and tag its own events. The guard protects against
+  a person at the keyboard/screen, not against a compromised user account.
+- Under Secure Event Input (a focused password field, or Terminal with Secure
+  Keyboard Entry) macOS may hide key presses from event taps. The guard then
+  compares macOS's own count of key presses with the ones guiport posted, ten
+  times a second, and locks when somebody else typed. The first keys can still
+  **reach the focused app** before the lock. `guiport guard status` reports
+  `secure_input`.
+- Media, brightness and other system keys are not refused.
+- Input that skips event taps is not seen: Voice Control and Siri, programs that
+  post events straight to one app (`CGEventPostToPid`) or use Accessibility
+  actions, and devices an app reads by itself, such as game controllers.
+- If macOS turns the taps off because the Mac stalls, input can pass until they
+  are back on, at most about a second. A second loss within 5 seconds locks.
+- Clicks, keys, scrolling and trackpad gestures count as a touch from any source, including
+  remote-control tools. A bare pointer move locks only when it comes from
+  hardware; one posted by another program, such as a keep-awake helper, is
+  refused without locking.
+- The guard needs Accessibility (for the event tap) and the Aqua daemon.
+  It is not a substitute for FileVault, a login password, or locking the
+  machine yourself: the session and its keychain stay unlocked underneath.
+- Any process of the same user can run `guiport guard stop --keep-unlocked`.
+- macOS 13 captures cannot leave the shield out, so they show the cover.
+
 ## Hardening tips
 
 - Run replay tests against scratch user accounts or VMs when possible.

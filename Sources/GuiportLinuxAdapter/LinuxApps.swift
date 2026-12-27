@@ -17,6 +17,12 @@ enum LinuxApps {
     }
 
     static func resolve(name: String?, windowTitle: String?) throws -> AppTarget {
+        if let name, let pid = AppResolution.parsePID(name) {
+            guard let hit = (try? list(onlyWithWindows: false))?.first(where: { $0.pid == pid }) else {
+                throw GuiportError(code: "app_not_found", message: "no running app with pid \(pid)", hint: "use `guiport apps` to list")
+            }
+            return AppTarget(name: hit.name, bundleId: nil, pid: pid, windowTitleHint: windowTitle)
+        }
         let candidates = (try? list(onlyWithWindows: true)) ?? []
         let titleNeedle = windowTitle?.lowercased()
         let nameNeedle  = name?.lowercased()

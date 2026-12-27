@@ -56,6 +56,8 @@ final class OverlayController {
     /// Register that guiport just did (or is about to do) something on screen.
     /// Shows the overlay if hidden and resets the idle fade.
     func noteActivity(kind: String, point: CGPoint?) {
+        // While guarded, the shield covers the screen; hide the amber overlay.
+        if GuardController.shared.isActive { hide(); return }
         // If the user just pressed Stop, honour the cool-down: don't re-show.
         if Cancellation.isCancelled() { return }
         if kind == "demo" {
@@ -543,6 +545,8 @@ final class DaemonIdleExit {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: idle, repeats: false) { _ in
             MainActor.assumeIsolated {
+                // Exiting would end the guard; check again after another period.
+                if GuardController.shared.isActive { DaemonIdleExit.shared.touch(); return }
                 odbg("idle-exit after \(Int(DaemonIdleExit.shared.idle))s idle")
                 exit(0)
             }

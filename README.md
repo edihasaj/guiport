@@ -356,6 +356,35 @@ is cross-platform, so `guiport stop` halts input on every platform.
 thing — only needed to let a **background-session** agent, e.g. over SSH,
 deliver clicks at all. GUI-session use needs neither it nor any install.)
 
+## Guarded session (macOS)
+
+`guiport guard` lets an agent keep driving apps on an unattended Mac without
+leaving it open to people nearby: every display is covered by an opaque shield,
+local input is refused, and the first touch of a real keyboard or mouse locks
+the session for real. Pointer nudges from keep-awake helpers are refused without
+locking. The session itself stays unlocked underneath, including its keychain,
+so this is weaker than a locked Mac.
+
+```sh
+guiport guard start --max-minutes 60   # default 60, cap 480
+guiport guard status                   # {"guarded":true,"state":"guarded",...}
+guiport guard stop                     # locks the session
+guiport guard stop --keep-unlocked     # tear the guard down without locking
+```
+
+The guard lives in the Aqua input daemon. It refuses to start when the
+session is already locked, no daemon answers, or Accessibility is missing. It
+cannot unlock a locked Mac.
+If a protection cannot be set up, it refuses to start and changes nothing.
+Once running it fails closed: it locks on max time, a disabled event tap, an
+uncovered display, daemon signals, `guard stop`, or when the daemon dies or
+hangs (a separate watchdog process expects a heartbeat). If macOS ever refuses
+to lock, `guiport guard stop --keep-unlocked` over SSH gives the Mac back. Guiport's own screenshots,
+OCR and streams still show the apps beneath the shield, and screen commands
+fail fast with `screen_locked` while the session is locked. `--app pid:<n>`
+picks an app by process id, which matters when two processes share one bundle
+id (e.g. two Chrome profiles). See [SECURITY.md](SECURITY.md) for the limits.
+
 ## Architecture
 
 ### Resource protection

@@ -26,8 +26,9 @@ enum Activation {
             activated = true
             // Activation is asynchronous; poll briefly (≤0.5s) so a follow-up
             // assert/type observes the new frontmost app instead of racing it.
-            for _ in 0..<25 {
-                if isFrontmost(pid: target.pid) { break }
+            // By the clock: a hung app takes 0.25 s to not answer.
+            let deadline = ProcessInfo.processInfo.systemUptime + 0.5
+            while !isFrontmost(pid: target.pid), ProcessInfo.processInfo.systemUptime < deadline {
                 usleep(20_000)
             }
         }
@@ -43,7 +44,7 @@ enum Activation {
     }
 
     static func frontmostApp() -> AppInfo? {
-        guard let a = NSWorkspace.shared.frontmostApplication else { return nil }
+        guard let a = frontmostRunningApp() else { return nil }
         let pid = a.processIdentifier
         return AppInfo(
             name: a.localizedName ?? a.bundleIdentifier ?? "pid:\(pid)",
@@ -54,7 +55,37 @@ enum Activation {
         )
     }
 
-    private static func isFrontmost(pid: Int32) -> Bool {
-        NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    static func isFrontmost(pid: Int32) -> Bool {
+        saysItIsFrontmost(pid) ?? (NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)
+    }
+
+    /// NSWorkspace caches the frontmost app and refreshes it only from the main
+    /// run loop, which a command does not run. After an app switch it keeps
+    /// naming the old app, so ask the apps themselves. (The system-wide focused
+    /// application attribute would be one question, but fails with -25204 here.)
+    /// `nil` when the cached app says it is not in front and no other app says
+    /// it is: a wrong name would send text to the wrong app.
+    static func frontmostRunningApp() -> NSRunningApplication? {
+        let cached = NSWorkspace.shared.frontmostApplication
+        let answer = cached.flatMap { saysItIsFrontmost($0.processIdentifier) }
+        if answer == true || !AXIsProcessTrusted() { return cached }
+        let deadline = ProcessInfo.processInfo.systemUptime + 1 // hung apps
+        let apps = NSWorkspace.shared.runningApplications
+        for policy in [NSApplication.ActivationPolicy.regular, .accessory] {
+            for app in apps where app.activationPolicy == policy && app != cached {
+                if saysItIsFrontmost(app.processIdentifier) == true { return app }
+                if ProcessInfo.processInfo.systemUptime > deadline { break }
+            }
+        }
+        return answer == nil ? cached : nil
+    }
+
+    /// `nil` when the app does not answer or Accessibility is not granted.
+    private static func saysItIsFrontmost(_ pid: Int32) -> Bool? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFrontmostAttribute as CFString, &value) == .success else { return nil }
+        return value as? Bool
     }
 }

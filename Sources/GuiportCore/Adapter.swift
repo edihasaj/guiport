@@ -34,6 +34,9 @@ public protocol DesktopAdapter: Sendable {
     func preparePermissionIdentity() -> String?
     func openSystemSettings(for permission: PermissionKind)
 
+    /// Console session state. Screen-needing commands fail fast when locked.
+    func sessionState() -> SessionState
+
     /// Force a screen-capture API call so macOS reliably enrols the binary into TCC.
     /// Some macOS versions only add an entry to System Settings → Screen Recording after
     /// an actual capture attempt; `CGRequestScreenCaptureAccess()` alone is not always
@@ -101,6 +104,8 @@ public protocol DesktopAdapter: Sendable {
 
 // Convenience overloads with defaults — Swift protocols can't carry default args directly.
 public extension DesktopAdapter {
+    /// Default: unlocked (non-macOS platforms have no equivalent probe here).
+    func sessionState() -> SessionState { .unlocked }
     func captureScreenshot(target: AppTarget?, to path: String, includeOverlays: Bool) throws -> ScreenshotResult {
         guard includeOverlays, target != nil else { return try captureScreenshot(target: target, to: path) }
         throw GuiportError(code: "overlays_unsupported",
