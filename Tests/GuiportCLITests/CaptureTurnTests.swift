@@ -135,6 +135,7 @@ final class CaptureTurnTests: XCTestCase {
         XCTAssertNil(StreamSlot(path: path))
         first = nil
         XCTAssertNotNil(StreamSlot(path: path))
+        XCTAssertNotNil(StreamSlot(path: "/dev/null/stream.lock"), "no lock file: stream as usual")
     }
 
     // MARK: - Helper process

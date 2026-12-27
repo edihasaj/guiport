@@ -19,8 +19,8 @@ enum AppPrograms {
         return access(String(copy), X_OK) == 0 ? String(copy) : nil
     }
 
-    /// The copy that takes screenshots, also when asked by the streaming one.
-    static func forScreenshots(from path: String) -> String {
+    /// The copy that does everything else, also when asked by the streaming one.
+    static func forEverythingElse(from path: String) -> String {
         path.hasSuffix("/" + stream) ? path.dropLast(stream.count) + main : path
     }
 

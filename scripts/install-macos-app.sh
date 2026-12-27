@@ -135,7 +135,10 @@ is_running_from_app() {
     # path without putting a user-controlled destination into a regex.
     executable="$("$LSOF" -a -p "$pid" -d txt -Fn 2>/dev/null |
       awk 'substr($0, 1, 1) == "n" { print substr($0, 2); exit }')"
-    [ "$executable" = "$APP/Contents/MacOS/guiport" ] && return 0
+    case "$executable" in
+      "$APP/Contents/MacOS/guiport" | \
+        "$APP/Contents/Helpers/guiport-stream.app/Contents/MacOS/guiport") return 0 ;;
+    esac
   done < <(pgrep -x guiport 2>/dev/null || true)
   return 1
 }

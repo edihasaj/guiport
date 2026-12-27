@@ -266,14 +266,17 @@ printf '#!/bin/sh\nexit 0\n' > "$running_app/Contents/MacOS/guiport"
 chmod +x "$running_app/Contents/MacOS/guiport"
 printf 'running-app\n' > "$running_app/marker"
 /bin/ln -s "$running_app/Contents/MacOS/guiport" "$running_prefix/bin/guiport"
-if FIXTURE_SOURCE="$ROOT" PREFIX="$running_prefix" HOME="$WORK/running-home" \
-  GUIPORT_APP_DEST="$running_dest" \
-  GUIPORT_SIGNING_IDENTITY='Developer ID Application: Applifyer, LLC (T8J48M4QVY)' \
-  PGREP_RUNNING=1 \
-  FIXTURE_EXECUTABLE_PATH="$running_app/Contents/MacOS/guiport" \
-  "$ROOT/scripts/install.sh" >/dev/null 2>&1; then
-  fail "running app was upgraded"
-fi
+for running_program in Contents/MacOS/guiport \
+  Contents/Helpers/guiport-stream.app/Contents/MacOS/guiport; do
+  if FIXTURE_SOURCE="$ROOT" PREFIX="$running_prefix" HOME="$WORK/running-home" \
+    GUIPORT_APP_DEST="$running_dest" \
+    GUIPORT_SIGNING_IDENTITY='Developer ID Application: Applifyer, LLC (T8J48M4QVY)' \
+    PGREP_RUNNING=1 \
+    FIXTURE_EXECUTABLE_PATH="$running_app/$running_program" \
+    "$ROOT/scripts/install.sh" >/dev/null 2>&1; then
+    fail "app running $running_program was upgraded"
+  fi
+done
 [ "$(cat "$running_app/marker")" = "running-app" ] || fail "running app was moved"
 [ -L "$running_prefix/bin/guiport" ] || fail "running CLI symlink changed"
 pass "running app through CLI symlink blocks an unsafe upgrade"
