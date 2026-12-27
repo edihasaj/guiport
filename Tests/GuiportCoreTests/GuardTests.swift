@@ -64,7 +64,7 @@ final class GuardTests: XCTestCase {
         XCTAssertTrue(blocks(nil, 5, nil), "typing at the lock screen")
         XCTAssertTrue(blocks(nil, 5, 60), "a person typed after guiport did")
         XCTAssertFalse(blocks(nil, 5, 5), "guiport's own typing")
-        XCTAssertFalse(blocks(nil, 60, 20), "posted by the daemon that ran before this one")
+        XCTAssertFalse(blocks(nil, 60, 61), "guiport's own, recorded a second earlier")
         XCTAssertFalse(blocks(120, 120, nil))
         XCTAssertFalse(blocks(nil, 90_000, nil))
     }

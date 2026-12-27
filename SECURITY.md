@@ -74,8 +74,8 @@ it on the lock screen over a Screen Sharing connection from the Mac to itself.
 - The screen is visible for about 0.1 seconds between the unlock and the cover.
 - The helper types only while macOS reports the Mac as locked, asks again before
   every key, and signs in only to Apple's own Screen Sharing process.
-- A refused password is deleted. Two unlocks in a row that fail turn unlocking
-  off, so macOS does not block sign-in after repeated failures.
+- A refused password is deleted. When a typed password does not unlock the Mac
+  twice in a row, unlocking turns itself off, so macOS does not block sign-in after repeated failures.
 - A Mac that guiport unlocked is locked again when the work ends, also with
   `guard stop --keep-unlocked`, and when guiport or the helper dies.
 - Setup needs Screen Sharing, which other computers on the network can then

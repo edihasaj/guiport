@@ -77,6 +77,8 @@ meanwhile share that unlock.
   (`PersonPresence`, code `unlock_person_present`). Otherwise the next command
   would open the Mac again under their hands. Key presses and clicks are read
   from the hardware counters, which Screen Sharing input does not change.
+  guiport's own input does, so the daemon keeps the time of its last input in
+  `~/.guiport/last-input`, also across restarts.
 
 ## Files
 
@@ -144,6 +146,5 @@ public protocol UnlockConnecting {
   without a cover. The helper cannot tell.
 - If a person unlocks with Touch ID or a watch in the second the helper types, a
   key or two can reach an app before macOS reports the unlock.
-- The pause after a person's input is forgotten when the daemon restarts.
 - Setup installs the program it was started as. It cannot know whether another
   program replaced guiport before `sudo` ran.

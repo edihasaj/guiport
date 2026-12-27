@@ -51,7 +51,8 @@ public enum PersonPresence {
         if let sinceTouch, sinceTouch < pause { return true }
         guard sinceHardwareInput < pause else { return false }
         guard let sinceOwnInput else { return true }
-        return sinceHardwareInput < sinceOwnInput - 1
+        // The daemon records its own input once a second.
+        return sinceHardwareInput < sinceOwnInput - 2
     }
 }
 

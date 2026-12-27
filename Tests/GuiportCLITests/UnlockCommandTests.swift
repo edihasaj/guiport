@@ -84,6 +84,17 @@ final class UnlockCommandTests: XCTestCase {
         XCTAssertFalse(files.fileExists(atPath: root.helperApp.path))
     }
 
+    func testRemembersItsOwnLastInputAcrossRestarts() throws {
+        let path = root.root.appendingPathComponent("last-input").path
+        XCTAssertNil(OwnInputRecord(path: path).age(), "unknown: hardware input then counts as a person's")
+        var record = OwnInputRecord(path: path)
+        record.note()
+        XCTAssertLessThan(try XCTUnwrap(OwnInputRecord(path: path).age()), 5)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -90)], ofItemAtPath: path)
+        record.note()
+        XCTAssertEqual(try XCTUnwrap(record.age()), 90, accuracy: 5, "at most one write a second")
+    }
+
     func testRecognisesTheRunningProgram() throws {
         let own = try XCTUnwrap(Bundle.main.executableURL)
         XCTAssertTrue(UnlockProgram.isRunningProgram(own))

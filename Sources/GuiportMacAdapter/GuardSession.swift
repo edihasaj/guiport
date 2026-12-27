@@ -69,6 +69,31 @@ public enum UnlockSession {
     }
 }
 
+/// Remembers across restarts when guiport last posted input: only the date of
+/// an empty file, written at most once a second.
+public struct OwnInputRecord {
+    let path: String
+    private var writtenAt: TimeInterval = -.infinity
+    public init(path: String) { self.path = path }
+
+    public mutating func note(uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard uptime - writtenAt >= 1 else { return }
+        writtenAt = uptime
+        let fd = open(path, O_CREAT | O_WRONLY | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return }
+        futimes(fd, nil)
+        close(fd)
+    }
+
+    /// Seconds since the last note; `nil` when there is none.
+    public func age() -> TimeInterval? {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        let written = TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1e9
+        return max(0, Date().timeIntervalSince1970 - written)
+    }
+}
+
 /// One shared tag for every CGEvent guiport creates. Guard tap passes only
 /// events carrying this tag (and, when reported, the daemon's pid). This is
 /// NOT a security boundary against malicious code running as the user: the
@@ -79,16 +104,29 @@ public enum GuardEventTag {
     /// can tell guiport's own from a person's (see `UnseenKeyDetector`).
     public static func tag(_ event: CGEvent?) {
         event?.setIntegerValueField(.eventSourceUserData, value: Self.userData)
-        countLock.withLock { lastTag = ProcessInfo.processInfo.systemUptime }
+        noteOwnInput()
         if event?.type == .keyDown { countKeyDown() }
     }
     private static let countLock = NSLock()
     nonisolated(unsafe) private static var count: UInt32 = 0
     private static func countKeyDown() { countLock.withLock { count &+= 1 } }
     nonisolated(unsafe) private static var lastTag: TimeInterval?
-    /// A daemon that starts again does not know what the one before it posted,
-    /// and would take that for a person. So its start counts as its own input.
-    static func daemonStarted() { countLock.withLock { lastTag = ProcessInfo.processInfo.systemUptime } }
+    /// The file's date is the time of the last posted input. A daemon that
+    /// starts again would otherwise take that input for a person's.
+    nonisolated(unsafe) private static var record: OwnInputRecord?
+    static func daemonStarted() {
+        let file = OwnInputRecord(path: (SessionBridge.guiportDir as NSString).appendingPathComponent("last-input"))
+        countLock.withLock {
+            record = file
+            lastTag = file.age().map { ProcessInfo.processInfo.systemUptime - $0 }
+        }
+    }
+    private static func noteOwnInput() {
+        countLock.withLock {
+            lastTag = ProcessInfo.processInfo.systemUptime
+            record?.note()
+        }
+    }
     /// Seconds since this process last posted input.
     static var sinceLastTag: TimeInterval? { countLock.withLock { lastTag }.map { ProcessInfo.processInfo.systemUptime - $0 } }
     static var keyDownCount: UInt32 { countLock.withLock { count } }
