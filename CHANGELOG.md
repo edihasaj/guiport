@@ -22,6 +22,11 @@ All notable changes will be documented here. Format follows [Keep a Changelog](h
   (previously `find-text` misreported this as a Screen Recording problem).
 
 ### Fixed
+- A stream and screenshots at the same time no longer slow each other down or
+  leave the stream without frames. macOS keeps one capture connection per
+  program path, and both cancelled each other's thousands of times a second.
+  `stream` now runs from its own signed copy inside `guiport.app`. A second
+  stream at the same time takes single pictures instead.
 - `stream` keeps going when macOS drops its capture connection, which could
   happen when another guiport process took a picture. It used to end with
   "application connection being interrupted". It now connects again, with the

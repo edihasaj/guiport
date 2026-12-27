@@ -75,9 +75,10 @@ public enum SessionBridge {
     }
 
     /// Path of the running guiport binary, so a spawned daemon is the same build.
+    /// Never the streaming copy: only `stream` runs from there.
     public static func currentBinaryPathForSpawn() -> String { currentBinaryPath() }
     private static func currentBinaryPath() -> String {
-        if let p = Bundle.main.executableURL?.resolvingSymlinksInPath().path { return p }
+        if let p = Bundle.main.executableURL?.resolvingSymlinksInPath().path { return AppPrograms.forEverythingElse(from: p) }
         return URL(fileURLWithPath: CommandLine.arguments.first ?? "guiport")
             .resolvingSymlinksInPath().path
     }

@@ -205,6 +205,8 @@ memory watchdog remains active throughout. No duration limit is imposed when
 If macOS drops the capture connection, for example because another guiport
 process took a picture, the stream connects again by itself and keeps counting
 frames and time. After five losses in a row it ends with the error.
+Screenshots and text search work next to a running stream. A second stream at
+the same time takes single pictures, at a few frames per second.
 The duration includes capture setup, so a very short limit can finish before
 the first frame arrives.
 
