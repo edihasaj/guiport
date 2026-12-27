@@ -52,8 +52,8 @@ enum ScreenCapture {
     /// reports it.
     static func isGranted(_ probe: () throws -> CGImage) -> Bool {
         do { _ = try probe(); return true } catch {
-            guard let code = (error as? GuiportError)?.code else { return false }
-            return ![CaptureHelper.refusedCode, "capture_failed"].contains(code)
+            guard let error = error as? GuiportError else { return false }
+            return error.code == CaptureTurn.timeoutCode || GuiSession.isAgentProblem(error)
         }
     }
 

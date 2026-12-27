@@ -19,6 +19,13 @@ public enum TypeMethod: String, Sendable {
     case paste
 }
 
+/// Whether the agent in the GUI session takes pictures for this process.
+public struct AgentState: Sendable {
+    /// `nil` when everything works.
+    public let problem: GuiportError?
+    public init(problem: GuiportError? = nil) { self.problem = problem }
+}
+
 /// Single contract every desktop adapter implements. Add a Windows or Linux adapter by
 /// adopting this in its own target. Core code in this module never imports OS frameworks —
 /// it routes everything through `Adapter.current`.
@@ -33,6 +40,10 @@ public protocol DesktopAdapter: Sendable {
     func requestScreenRecordingPermission() -> Bool
     func preparePermissionIdentity() -> String?
     func openSystemSettings(for permission: PermissionKind)
+
+    /// How the screen is reached when this process has no GUI session of its own
+    /// (macOS over SSH). `nil` when it needs nobody's help.
+    func agentState() -> AgentState?
 
     /// Console session state. Screen-needing commands fail fast when locked.
     func sessionState() -> SessionState
@@ -104,6 +115,7 @@ public protocol DesktopAdapter: Sendable {
 
 // Convenience overloads with defaults — Swift protocols can't carry default args directly.
 public extension DesktopAdapter {
+    func agentState() -> AgentState? { nil }
     /// Default: unlocked (non-macOS platforms have no equivalent probe here).
     func sessionState() -> SessionState { .unlocked }
     func captureScreenshot(target: AppTarget?, to path: String, includeOverlays: Bool) throws -> ScreenshotResult {

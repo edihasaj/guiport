@@ -170,6 +170,7 @@ public enum LiveCapture {
     private static func contentFilter(
         target: AppTarget?, withOverlays: Bool
     ) async throws -> (SCContentFilter, CGRect?, CGSize, String) {
+        ScreenCapture.connectToWindowServer()
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let target else {
             let mainID = CGMainDisplayID()

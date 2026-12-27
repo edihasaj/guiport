@@ -73,10 +73,11 @@ public enum CaptureHelper {
         return "/" + (parts[..<cellar] + ["opt", parts[cellar + 1]] + parts[(cellar + 3)...]).joined(separator: "/")
     }
 
-    /// A live `stream` can still take the connection away. Another try gets it back.
+    /// A live `stream` can still take the connection away, and an agent can
+    /// restart. Another try gets it back.
     static func retrying<T>(attempts: Int = attempts, _ work: () throws -> T) throws -> T {
         for _ in 1..<attempts {
-            do { return try work() } catch let error as GuiportError where [CaptureTurn.timeoutCode, refusedCode].contains(error.code) {}
+            do { return try work() } catch let error as GuiportError where [CaptureTurn.timeoutCode, refusedCode, "bridge_no_reply"].contains(error.code) {}
         }
         return try work()
     }
@@ -126,7 +127,7 @@ public enum CaptureHelper {
         // It has answered or is stuck. Either way it must be gone, with its
         // connection, before the next capture starts.
         if !finished { process.signal(SIGKILL) }
-        _ = try process.wait()
+        _ = try process.wait(limit: Int(GuiSession.grace) + 3)
         guard finished else { throw CaptureTurn.noAnswer(after: limit) }
         return output
     }

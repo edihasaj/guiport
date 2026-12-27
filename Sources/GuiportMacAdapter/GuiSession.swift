@@ -1,3 +1,4 @@
+import CoreGraphics
 import Darwin
 import Foundation
 import GuiportCore
@@ -25,16 +26,55 @@ enum GuiSession {
 
     // MARK: - Caller
 
-    /// Starts `guiport <arguments>` in the GUI session. `nil` when no installed
-    /// agent is running; the caller then has to start it itself.
+    /// Starts `guiport <arguments>` in the GUI session. `nil` when no agent is
+    /// installed; the caller then has to start it itself.
     static func start(_ arguments: [String], output: Int32, error: Int32) throws -> CaptureProcess? {
-        let connection = SessionBridge.dial()
-        guard connection >= 0 else { return nil }
+        guard let connection = try connect() else { return nil }
         do {
             if try start(arguments, output: output, error: error, over: connection) { return .agent(connection) }
         } catch { close(connection); throw error }
         close(connection)
         return nil
+    }
+
+    /// An installed agent that does not answer is starting or broken. Going on
+    /// without it would raise the dialog.
+    static func connect(dial: () -> Int32 = SessionBridge.dial, isInstalled: Bool = isInstalled, patience: TimeInterval = 5) throws -> Int32? {
+        let end = Date().addingTimeInterval(patience)
+        while true {
+            let connection = dial()
+            if connection >= 0 { return connection }
+            guard isInstalled else { return nil }
+            guard Date() < end else {
+                throw GuiportError(code: "agent_failed", message: "the guiport agent is installed but not running",
+                                   hint: "Run `guiport agent restart`, then retry. Somebody must be logged in on that Mac.")
+            }
+            usleep(100_000)
+        }
+    }
+
+    static var isInstalled: Bool {
+        access((NSHomeDirectory() as NSString).appendingPathComponent("Library/LaunchAgents/com.edihasaj.guiport.agent.plist"), F_OK) == 0
+    }
+
+    /// For `doctor`: a tiny capture tells whether the agent does its part.
+    static func state() -> AgentState {
+        do {
+            guard let connection = try connect() else {
+                return AgentState(problem: GuiportError(code: "agent_not_installed", message: "not installed, macOS may ask before each capture",
+                                                        hint: "Run `guiport agent install` once."))
+            }
+            close(connection)
+            _ = try ScreenCapture.captureDisplay(CGMainDisplayID(), scale: 0.02)
+        } catch let error as GuiportError where isAgentProblem(error) {
+            return AgentState(problem: error)
+        } catch {} // Another check reports it.
+        return AgentState()
+    }
+
+    /// Says nothing about the picture or the permission.
+    static func isAgentProblem(_ error: GuiportError) -> Bool {
+        ["agent_", "bridge_", "daemon_"].contains { error.code.hasPrefix($0) }
     }
 
     static func start(_ arguments: [String], output: Int32, error: Int32, over connection: Int32) throws -> Bool {
@@ -208,7 +248,7 @@ enum GuiSession {
         setTimeout(connection, 5)
     }
 
-    private static func setTimeout(_ connection: Int32, _ seconds: Int) {
+    static func setTimeout(_ connection: Int32, _ seconds: Int) {
         var timeout = timeval(tv_sec: seconds, tv_usec: 0)
         for option in [SO_RCVTIMEO, SO_SNDTIMEO] {
             setsockopt(connection, SOL_SOCKET, option, &timeout, socklen_t(MemoryLayout<timeval>.size))
@@ -230,8 +270,9 @@ enum CaptureProcess {
         }
     }
 
-    /// Returns the wait status once it is gone. Call it exactly once.
-    func wait() throws -> Int32 {
+    /// Returns the wait status once it is gone. Call it exactly once. With a
+    /// `limit` in seconds a stuck agent cannot hold up its caller.
+    func wait(limit: Int = 0) throws -> Int32 {
         switch self {
         case .child(let pid):
             var status: Int32 = 0
@@ -239,6 +280,7 @@ enum CaptureProcess {
             return status
         case .agent(let connection):
             defer { close(connection) }
+            GuiSession.setTimeout(connection, limit)
             let end = GuiSession.readLine(from: connection)
             if let status = end?["status"] as? Int { return Int32(truncatingIfNeeded: status) }
             // Without any news the agent stopped, and its commands with it.

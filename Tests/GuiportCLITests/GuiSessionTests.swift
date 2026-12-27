@@ -81,6 +81,27 @@ final class GuiSessionTests: XCTestCase {
         XCTAssertFalse(ScreenCapture.isGranted { throw GuiportError(code: "capture_refused", message: "") })
     }
 
+    /// Without waiting, a restarting agent brought the dialog back.
+    func testARestartingAgentIsWaitedFor() throws {
+        var calls = 0
+        let connection = try GuiSession.connect(dial: { calls += 1; return calls < 3 ? -1 : 42 }, isInstalled: true)
+        XCTAssertEqual(connection, 42)
+        XCTAssertNil(try GuiSession.connect(dial: { -1 }, isInstalled: false), "the caller starts it itself")
+        XCTAssertThrowsError(try GuiSession.connect(dial: { -1 }, isInstalled: true, patience: 0.2)) {
+            XCTAssertEqual(($0 as? GuiportError)?.code, "agent_failed")
+        }
+    }
+
+    func testAStuckAgentDoesNotHoldUpItsCaller() throws {
+        let (caller, agent) = try pair()
+        defer { close(agent) }
+        let started = Date()
+        XCTAssertThrowsError(try CaptureProcess.agent(caller).wait(limit: 1)) {
+            XCTAssertEqual(($0 as? GuiportError)?.code, "agent_failed")
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
     func testTheAgentRunsOnlyCaptures() throws {
         for arguments in [["click", "x"], ["agent-daemon"], ["--pretty", "type", "stream"], ["--pretty"], []] {
             XCTAssertFalse(GuiSession.allows(arguments), "\(arguments)")

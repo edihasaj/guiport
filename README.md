@@ -327,7 +327,8 @@ guiport agent restart     # after `brew upgrade guiport`
 ```
 
 After an upgrade the old daemon keeps running until the restart. Captures over
-SSH then stop with `agent_outdated` instead of raising the dialog.
+SSH then stop with `agent_outdated` instead of raising the dialog. Over SSH,
+`guiport doctor` also checks the daemon.
 
 The daemon needs its **own** Accessibility grant — launchd is its parent, so
 it can't inherit the grant from a granted terminal the way a foreground CLI
