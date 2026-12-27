@@ -101,7 +101,7 @@ jobs:
   release:
     needs: bump
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/production' && inputs.run_native == true && inputs.publish == true
-    runs-on: macos-14
+    runs-on: macos-26
     permissions:
       contents: write
     steps:
