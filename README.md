@@ -18,6 +18,8 @@ For paused native builds and explicit production requests, see [CI cost policy](
 
 A fast CLI/MCP control layer that lets agents like Claude, Codex, opencode, and Gemini inspect and operate desktop apps through structured UI data, then save successful flows as replayable tests.
 
+> **Setting up with an AI agent?** Paste [https://guiport.dev/agent-ready.md](https://guiport.dev/agent-ready.md) into your AI agent.
+
 ## Status
 
 Available on macOS, Windows, and Linux. macOS is the primary target and runs the full stack — Accessibility tree first, screenshots as fallback.

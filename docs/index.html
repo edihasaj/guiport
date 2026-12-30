@@ -84,6 +84,16 @@ guiport serve   --mcp   <span class="comment"># expose to Claude / Codex / openc
     <a class="btn ghost" href="https://github.com/edihasaj/guiport" target="_blank" rel="noreferrer" data-umami-event="cta_click" data-umami-event-location="hero">[ source ↗ ]</a>
   </div>
 
+  <div class="agent-setup">
+    <p class="agent-setup-title"><strong>Set up with your AI agent</strong></p>
+    <p class="agent-setup-help">Paste into your AI agent.</p>
+    <div class="agent-setup-row">
+      <p class="agent-setup-prompt">Set me up on guiport: <a href="https://guiport.dev/agent-ready.md" target="_blank" rel="noopener noreferrer">https://guiport.dev/agent-ready.md</a></p>
+      <button class="agent-setup-copy" type="button" data-agent-setup-copy="Set me up on guiport: https://guiport.dev/agent-ready.md" aria-describedby="agent-setup-status">Copy</button>
+    </div>
+    <span class="agent-setup-status" id="agent-setup-status" role="status" aria-live="polite"></span>
+  </div>
+
   <p class="badges">
     <span class="pill ok">macOS · shipped</span>
     <span class="pill avail">Windows · available</span>
@@ -412,6 +422,36 @@ const io = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: '0px 0px -10% 0px' });
 document.querySelectorAll('.numbered, .hero, .card').forEach(n => io.observe(n));
+
+const agentSetupCopy = document.querySelector('[data-agent-setup-copy]');
+const agentSetupStatus = document.getElementById('agent-setup-status');
+agentSetupCopy?.addEventListener('click', async () => {
+  const setupPrompt = agentSetupCopy.dataset.agentSetupCopy;
+  try {
+    try {
+      await navigator.clipboard.writeText(setupPrompt);
+    } catch {
+      const field = document.createElement('textarea');
+      field.value = setupPrompt;
+      field.setAttribute('readonly', '');
+      field.style.position = 'fixed';
+      field.style.top = '-1000px';
+      document.body.appendChild(field);
+      field.select();
+      const copied = document.execCommand('copy');
+      field.remove();
+      if (!copied) throw new Error('Clipboard access is unavailable.');
+    }
+    agentSetupCopy.textContent = 'Copied';
+    agentSetupStatus.textContent = 'Copied setup prompt to clipboard.';
+    window.setTimeout(() => {
+      agentSetupCopy.textContent = 'Copy';
+      agentSetupStatus.textContent = '';
+    }, 1800);
+  } catch {
+    agentSetupStatus.textContent = 'Copy is unavailable. Select the link above and copy it.';
+  }
+});
 </script>
 </body>
 </html>
